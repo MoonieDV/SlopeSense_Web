@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   confirmPasswordReset,
   EmailAuthProvider,
+  onAuthStateChanged,
   reauthenticateWithCredential,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -5036,6 +5037,21 @@ export default function Home() {
     // persisted session must not bypass the login screen on a fresh visit.
     return "login";
   });
+  const [authReady, setAuthReady] = useState(false);
+  useEffect(() => {
+    if (!firebaseAuth) {
+      setAuthReady(true);
+      setPage("login");
+      return undefined;
+    }
+    return onAuthStateChanged(firebaseAuth, (user) => {
+      setAuthReady(true);
+      setPage((currentPage) => {
+        if (user) return currentPage === "login" || currentPage === "forgot-password" ? "dashboard" : currentPage;
+        return currentPage === "reset-password" ? currentPage : "login";
+      });
+    });
+  }, []);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [alertSettingsOpen, setAlertSettingsOpen] = useState(false);
   const [announcementFormOpen, setAnnouncementFormOpen] = useState(false);
@@ -5347,6 +5363,7 @@ export default function Home() {
     return () => unsubscribe();
   }, [addNotification, userMap]);
 
+  if (!authReady && page !== "reset-password") return <div className="grid min-h-screen place-items-center bg-white text-sm font-semibold text-[#006b37]">Loading secure session…</div>;
   if (page === "reset-password") return <ResetPasswordAction onBackToLogin={() => { window.history.replaceState({}, "", "/"); setPage("login"); }} />;
   if (page === "login") return <Login onEnter={() => { localStorage.removeItem("slopesense-explicit-logout"); setPage("dashboard"); }} onForgotPassword={() => setPage("forgot-password")} />;
   if (page === "forgot-password") return <ForgotPassword onBack={() => setPage("login")} />;
