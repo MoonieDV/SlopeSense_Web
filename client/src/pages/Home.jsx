@@ -1522,7 +1522,7 @@ function buildLiveAlertsFromSensors(liveSensors = {}) {
 }
 
 function SensorSettingsModal({ open, onClose }) {
-  const defaults = { soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 301, rainWarning: 601, rainEvacuation: 801, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800, sensitivity: "medium", multiSensorCount: 2 };
+  const defaults = { soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 301, rainTrigger: 601, rainWarning: 601, rainEvacuation: 801, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800, sensitivity: "medium", multiSensorCount: 2 };
   const [settings, setSettings] = useState(defaults);
   const [saving, setSaving] = useState(false);
 
@@ -1535,7 +1535,7 @@ function SensorSettingsModal({ open, onClose }) {
         soilWarning: Number(value.soil?.warning ?? defaults.soilWarning),
         soilEvacuation: Number(value.soil?.evacuation ?? defaults.soilEvacuation),
         rainAdvisory: Number(value.rain?.advisory ?? defaults.rainAdvisory),
-        rainTrigger: Number(value.rain?.trigger ?? defaults.rainTrigger),
+        rainTrigger: Number(value.rain?.trigger ?? value.rain?.warning ?? defaults.rainTrigger),
         rainWarning: Number(value.rain?.warning ?? defaults.rainWarning),
         rainEvacuation: Number(value.rain?.evacuation ?? defaults.rainEvacuation),
         tiltAdvisory: Number(value.tilt?.advisory ?? defaults.tiltAdvisory),
@@ -1551,6 +1551,11 @@ function SensorSettingsModal({ open, onClose }) {
   }, [open]);
 
   const saveSettings = async () => {
+    const numericValues = ["soilAdvisory", "soilWarning", "soilEvacuation", "rainAdvisory", "rainTrigger", "rainWarning", "rainEvacuation", "tiltAdvisory", "tiltWarning", "tiltEvacuation", "vibrationAdvisory", "vibrationWarning", "vibrationEvacuation", "multiSensorCount"].map((key) => Number(settings[key]));
+    if (numericValues.some((value) => !Number.isFinite(value))) {
+      toast.error("Unable to save sensor settings", { description: "Enter a valid number for every threshold." });
+      return;
+    }
     const soilWarning = Math.max(0, Math.min(100, Number(settings.soilWarning)));
     const rainTrigger = Math.max(0, Math.min(1023, Number(settings.rainTrigger)));
     setSaving(true);
