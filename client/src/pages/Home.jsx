@@ -982,7 +982,6 @@ function MonitoringThresholdGuide({ soilWarning = 70, rainTrigger = 601, sensiti
   return (
     <section className="dashboard-card p-5 sm:p-6">
       <h2 className="dashboard-section-title">Monitoring Threshold Guide</h2>
-      <p className="mt-1 text-xs text-[#64748b]">Current settings: soil warning at {soilWarning}%, rain trigger at {rainTrigger} ADC, movement sensitivity {sensitivity}.</p>
       <div className="mt-4 space-y-4">
         {groups.map(({ title, icon: Icon, ranges }) => (
           <div key={title} className="rounded-lg border border-[#e5ebe7] bg-[#fafcfb] p-3.5">
@@ -991,7 +990,7 @@ function MonitoringThresholdGuide({ soilWarning = 70, rainTrigger = 601, sensiti
               {title}
             </div>
             <ul className="mt-2 space-y-1.5 text-xs leading-5 text-[#64748b]">
-              {ranges.map((range) => (
+              {(title === "Soil Moisture" ? [`Below ${Math.max(0, soilWarning - 30)}% - Normal`, `${Math.max(0, soilWarning - 30)}-${Math.max(0, soilWarning - 1)}% - Caution`, `${soilWarning}-${Math.max(soilWarning, soilDanger - 1)}% - Warning`, `${soilDanger}% or higher - Danger`] : title.startsWith("Rainfall") ? [`0-${Math.max(0, rainTrigger - 1)} - Dry`, `${rainTrigger}-${Math.max(rainTrigger, rainHeavy - 1)} - Moderate`, `${rainHeavy}-1023 - Heavy`] : ["Stable - No movement detected", `Detected - Warning indicator (${movementThreshold})`]).map((range) => (
                 <li key={range} className="flex gap-2">
                   <span className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${range.includes("Danger") ? "bg-[#b91c1c]" : "bg-[#5f806d]"}`} />
                   <span>{range}</span>
@@ -1591,32 +1590,11 @@ function SensorSettingsModal({ open, onClose }) {
         </div>
 
         <div className="mt-4 space-y-4 text-xs">
-          <p className="rounded-lg bg-[#f1faf4] p-3 text-[11px] leading-5 text-[#526057]">Set the expert-approved levels used by the monitoring guide. Rain and vibration values use the sensor's raw ADC reading.</p>
           <div className="grid grid-cols-3 gap-2">
             {[['soilAdvisory','Soil advisory'],['soilWarning','Soil warning'],['soilEvacuation','Soil evacuation'],['rainAdvisory','Rain advisory'],['rainWarning','Rain warning'],['rainEvacuation','Rain evacuation'],['tiltAdvisory','Tilt advisory °'],['tiltWarning','Tilt warning °'],['tiltEvacuation','Tilt evacuation °'],['vibrationAdvisory','Vibration advisory'],['vibrationWarning','Vibration warning'],['vibrationEvacuation','Vibration evacuation']].map(([key, label]) => <label key={key} className="text-[10px] font-bold text-[#475569]">{label}<input type="number" min="0" max={key.startsWith('soil') ? 100 : key.startsWith('tilt') ? 90 : 1023} value={settings[key]} onChange={(event) => setSettings((current) => ({ ...current, [key]: event.target.value }))} className="mt-1 w-full rounded-lg border border-[#dfe7e1] px-2 py-2 text-xs font-semibold text-[#1f2937] outline-none focus:border-[#006b37]" /></label>)}
           </div>
-          <div>
-            <label className="block font-bold text-[#1f2937]">Soil Moisture Warning Threshold (%)</label>
-            <p className="mb-1.5 text-[11px] text-[#64748b]">Sets the moisture level that requires administrator attention.</p>
-            <input type="number" min="0" max="100" value={settings.soilWarning} onChange={(event) => setSettings((current) => ({ ...current, soilWarning: event.target.value }))} className="w-full rounded-lg border border-[#dfe7e1] px-3 py-2 text-xs font-semibold text-[#1f2937] outline-none focus:border-[#006b37]" />
-          </div>
-
-          <div>
-            <label className="block font-bold text-[#1f2937]">Rainfall Trigger Threshold (ADC)</label>
-            <p className="mb-1.5 text-[11px] text-[#64748b]">Uses the calibrated rain sensor range from 0 to 1023 ADC.</p>
-            <input type="number" min="0" max="1023" value={settings.rainTrigger} onChange={(event) => setSettings((current) => ({ ...current, rainTrigger: event.target.value }))} className="w-full rounded-lg border border-[#dfe7e1] px-3 py-2 text-xs font-semibold text-[#1f2937] outline-none focus:border-[#006b37]" />
-          </div>
-
-          <div>
-            <label className="block font-bold text-[#1f2937]">Tilt and Vibration Sensitivity</label>
-            <select value={settings.sensitivity} onChange={(event) => setSettings((current) => ({ ...current, sensitivity: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-[#dfe7e1] px-3 py-2 text-xs font-semibold text-[#1f2937] outline-none focus:border-[#006b37]">
-              <option value="high">High sensitivity (instant trigger)</option>
-              <option value="medium">Medium sensitivity (recommended)</option>
-              <option value="low">Low sensitivity (filtered)</option>
-            </select>
-          </div>
-
           <div className="flex justify-end gap-2 border-t border-[#edf0ed] pt-4">
+            <button type="button" disabled={saving} onClick={() => setSettings(defaults)} className="mr-auto rounded-lg border border-[#dfe7e1] px-4 py-2 text-xs font-bold text-[#64748b] hover:bg-slate-50 disabled:opacity-60">Restore Defaults</button>
             <button onClick={onClose} className="rounded-lg border border-[#dfe7e1] px-4 py-2 text-xs font-bold text-[#64748b] hover:bg-slate-50">Cancel</button>
             <button disabled={saving} onClick={() => void saveSettings()} className="rounded-lg bg-[#006b37] px-4 py-2 text-xs font-bold text-white hover:bg-[#00522a] disabled:opacity-60">{saving ? "Saving..." : "Save Changes"}</button>
           </div>
