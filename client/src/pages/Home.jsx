@@ -1287,12 +1287,12 @@ function SensorRegistration({ monitoringSensorData = [] }) {
 }
 
 function SensorsPage({ monitoringSensorData = [], sensorHistory = {} }) {
-  const [sensorConfig, setSensorConfig] = useState({ soilWarning: 70, rainTrigger: 601, sensitivity: "medium" });
+  const [sensorConfig, setSensorConfig] = useState({ soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 301, rainTrigger: 601, rainEvacuation: 801, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800, sensitivity: "medium" });
   useEffect(() => {
     if (!firebaseDatabase) return undefined;
     return onValue(dbRef(firebaseDatabase, "sensorConfig"), (snapshot) => {
       const value = snapshot.val() ?? {};
-      setSensorConfig({ soilWarning: Number(value.soil?.warning ?? 70), rainTrigger: Number(value.rain?.trigger ?? 601), sensitivity: value.sensitivity ?? "medium" });
+      setSensorConfig({ soilAdvisory: Number(value.soil?.advisory ?? 60), soilWarning: Number(value.soil?.warning ?? 75), soilEvacuation: Number(value.soil?.evacuation ?? 90), rainAdvisory: Number(value.rain?.advisory ?? 301), rainTrigger: Number(value.rain?.warning ?? value.rain?.trigger ?? 601), rainEvacuation: Number(value.rain?.evacuation ?? 801), tiltAdvisory: Number(value.tilt?.advisory ?? 2), tiltWarning: Number(value.tilt?.warning ?? 5), tiltEvacuation: Number(value.tilt?.evacuation ?? 10), vibrationAdvisory: Number(value.vibration?.advisory ?? 300), vibrationWarning: Number(value.vibration?.warning ?? 600), vibrationEvacuation: Number(value.vibration?.evacuation ?? 800), sensitivity: value.sensitivity ?? "medium" });
     });
   }, []);
   const [activeTimeRange, setActiveTimeRange] = useState("24H");
@@ -1523,7 +1523,7 @@ function buildLiveAlertsFromSensors(liveSensors = {}) {
 }
 
 function SensorSettingsModal({ open, onClose }) {
-  const defaults = { soilWarning: 70, rainTrigger: 601, sensitivity: "medium" };
+  const defaults = { soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 301, rainWarning: 601, rainEvacuation: 801, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800, sensitivity: "medium", multiSensorCount: 2 };
   const [settings, setSettings] = useState(defaults);
   const [saving, setSaving] = useState(false);
 
@@ -1532,9 +1532,21 @@ function SensorSettingsModal({ open, onClose }) {
     return onValue(dbRef(firebaseDatabase, "sensorConfig"), (snapshot) => {
       const value = snapshot.val() ?? {};
       setSettings({
+        soilAdvisory: Number(value.soil?.advisory ?? defaults.soilAdvisory),
         soilWarning: Number(value.soil?.warning ?? defaults.soilWarning),
+        soilEvacuation: Number(value.soil?.evacuation ?? defaults.soilEvacuation),
+        rainAdvisory: Number(value.rain?.advisory ?? defaults.rainAdvisory),
         rainTrigger: Number(value.rain?.trigger ?? defaults.rainTrigger),
+        rainWarning: Number(value.rain?.warning ?? defaults.rainWarning),
+        rainEvacuation: Number(value.rain?.evacuation ?? defaults.rainEvacuation),
+        tiltAdvisory: Number(value.tilt?.advisory ?? defaults.tiltAdvisory),
+        tiltWarning: Number(value.tilt?.warning ?? defaults.tiltWarning),
+        tiltEvacuation: Number(value.tilt?.evacuation ?? defaults.tiltEvacuation),
+        vibrationAdvisory: Number(value.vibration?.advisory ?? defaults.vibrationAdvisory),
+        vibrationWarning: Number(value.vibration?.warning ?? defaults.vibrationWarning),
+        vibrationEvacuation: Number(value.vibration?.evacuation ?? defaults.vibrationEvacuation),
         sensitivity: value.sensitivity ?? defaults.sensitivity,
+        multiSensorCount: Number(value.multiSensorCount ?? defaults.multiSensorCount),
       });
     });
   }, [open]);
@@ -1545,9 +1557,12 @@ function SensorSettingsModal({ open, onClose }) {
     setSaving(true);
     try {
       await set(dbRef(firebaseDatabase, "sensorConfig"), {
-        soil: { warning: soilWarning },
-        rain: { trigger: rainTrigger },
+        soil: { advisory: Number(settings.soilAdvisory), warning: soilWarning, evacuation: Number(settings.soilEvacuation) },
+        rain: { advisory: Number(settings.rainAdvisory), trigger: rainTrigger, warning: Number(settings.rainWarning), evacuation: Number(settings.rainEvacuation) },
+        tilt: { advisory: Number(settings.tiltAdvisory), warning: Number(settings.tiltWarning), evacuation: Number(settings.tiltEvacuation) },
+        vibration: { advisory: Number(settings.vibrationAdvisory), warning: Number(settings.vibrationWarning), evacuation: Number(settings.vibrationEvacuation) },
         sensitivity: settings.sensitivity,
+        multiSensorCount: Number(settings.multiSensorCount),
         updatedAt: Date.now(),
         updatedBy: firebaseAuth?.currentUser?.uid ?? "dashboard",
       });
@@ -1576,6 +1591,10 @@ function SensorSettingsModal({ open, onClose }) {
         </div>
 
         <div className="mt-4 space-y-4 text-xs">
+          <p className="rounded-lg bg-[#f1faf4] p-3 text-[11px] leading-5 text-[#526057]">Set the expert-approved levels used by the monitoring guide. Rain and vibration values use the sensor's raw ADC reading.</p>
+          <div className="grid grid-cols-3 gap-2">
+            {[['soilAdvisory','Soil advisory'],['soilWarning','Soil warning'],['soilEvacuation','Soil evacuation'],['rainAdvisory','Rain advisory'],['rainWarning','Rain warning'],['rainEvacuation','Rain evacuation'],['tiltAdvisory','Tilt advisory °'],['tiltWarning','Tilt warning °'],['tiltEvacuation','Tilt evacuation °'],['vibrationAdvisory','Vibration advisory'],['vibrationWarning','Vibration warning'],['vibrationEvacuation','Vibration evacuation']].map(([key, label]) => <label key={key} className="text-[10px] font-bold text-[#475569]">{label}<input type="number" min="0" max={key.startsWith('soil') ? 100 : key.startsWith('tilt') ? 90 : 1023} value={settings[key]} onChange={(event) => setSettings((current) => ({ ...current, [key]: event.target.value }))} className="mt-1 w-full rounded-lg border border-[#dfe7e1] px-2 py-2 text-xs font-semibold text-[#1f2937] outline-none focus:border-[#006b37]" /></label>)}
+          </div>
           <div>
             <label className="block font-bold text-[#1f2937]">Soil Moisture Warning Threshold (%)</label>
             <p className="mb-1.5 text-[11px] text-[#64748b]">Sets the moisture level that requires administrator attention.</p>
