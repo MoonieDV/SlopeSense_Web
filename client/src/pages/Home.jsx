@@ -1596,7 +1596,7 @@ function SensorSettingsModal({ open, onClose }) {
 
         <div className="mt-4 space-y-4 text-xs">
           <div className="grid grid-cols-3 gap-2">
-            {[['soilAdvisory','Soil advisory'],['soilWarning','Soil warning'],['soilEvacuation','Soil evacuation'],['rainAdvisory','Rain advisory'],['rainWarning','Rain warning'],['rainEvacuation','Rain evacuation'],['tiltAdvisory','Tilt advisory °'],['tiltWarning','Tilt warning °'],['tiltEvacuation','Tilt evacuation °'],['vibrationAdvisory','Vibration advisory'],['vibrationWarning','Vibration warning'],['vibrationEvacuation','Vibration evacuation']].map(([key, label]) => <label key={key} className="text-[10px] font-bold text-[#475569]">{label}<input type="number" min="0" max={key.startsWith('soil') ? 100 : key.startsWith('tilt') ? 90 : 1023} value={settings[key]} onChange={(event) => setSettings((current) => ({ ...current, [key]: event.target.value }))} className="mt-1 w-full rounded-lg border border-[#dfe7e1] px-2 py-2 text-xs font-semibold text-[#1f2937] outline-none focus:border-[#006b37]" /></label>)}
+            {[['soilAdvisory','Soil advisory (%)'],['soilWarning','Soil warning (%)'],['soilEvacuation','Soil evacuation (%)'],['rainAdvisory','Rain advisory (ADC)'],['rainWarning','Rain warning (ADC)'],['rainEvacuation','Rain evacuation (ADC)'],['tiltAdvisory','Tilt advisory (°)'],['tiltWarning','Tilt warning (°)'],['tiltEvacuation','Tilt evacuation (°)'],['vibrationAdvisory','Vibration advisory (raw)'],['vibrationWarning','Vibration warning (raw)'],['vibrationEvacuation','Vibration evacuation (raw)']].map(([key, label]) => <label key={key} className="text-[10px] font-bold text-[#475569]">{label}<input aria-label={label} type="number" min="0" max={key.startsWith('soil') ? 100 : key.startsWith('tilt') ? 90 : 1023} value={settings[key]} onChange={(event) => setSettings((current) => ({ ...current, [key]: event.target.value }))} className="mt-1 w-full rounded-lg border border-[#dfe7e1] px-2 py-2 text-xs font-semibold text-[#1f2937] outline-none focus:border-[#006b37]" /></label>)}
           </div>
           <div className="flex justify-end gap-2 border-t border-[#edf0ed] pt-4">
             <button type="button" disabled={saving} onClick={() => setSettings(defaults)} className="mr-auto rounded-lg border border-[#dfe7e1] px-4 py-2 text-xs font-bold text-[#64748b] hover:bg-slate-50 disabled:opacity-60">Restore Defaults</button>
@@ -5032,9 +5032,9 @@ export default function Home() {
   const [page, setPage] = useState(() => {
     const actionParams = new URLSearchParams(window.location.search);
     if (window.location.pathname === "/auth/action" || window.location.pathname === "/__/auth/action" || actionParams.get("mode") === "resetPassword") return "reset-password";
-    if (localStorage.getItem("slopesense-explicit-logout") === "true") return "login";
-    const requestedPage = window.location.hash.replace("#", "");
-    return requestedPage && pageMeta[requestedPage] ? requestedPage : "dashboard";
+    // Always require an explicit login after opening the web URL. Firebase's
+    // persisted session must not bypass the login screen on a fresh visit.
+    return "login";
   });
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [alertSettingsOpen, setAlertSettingsOpen] = useState(false);
