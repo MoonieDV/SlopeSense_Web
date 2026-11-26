@@ -957,7 +957,10 @@ function LegacyReferenceChart({ type }) {
   );
 }
 
-function MonitoringThresholdGuide() {
+function MonitoringThresholdGuide({ soilWarning = 70, rainTrigger = 601, sensitivity = "medium" }) {
+  const soilDanger = Math.min(100, soilWarning + 10);
+  const rainHeavy = Math.min(1023, rainTrigger + 200);
+  const movementThreshold = sensitivity === "high" ? "2° change" : sensitivity === "low" ? "10° change" : "5° change";
   const groups = [
     {
       title: "Soil Moisture",
@@ -979,6 +982,7 @@ function MonitoringThresholdGuide() {
   return (
     <section className="dashboard-card p-5 sm:p-6">
       <h2 className="dashboard-section-title">Monitoring Threshold Guide</h2>
+      <p className="mt-1 text-xs text-[#64748b]">Current settings: soil warning at {soilWarning}%, rain trigger at {rainTrigger} ADC, movement sensitivity {sensitivity}.</p>
       <div className="mt-4 space-y-4">
         {groups.map(({ title, icon: Icon, ranges }) => (
           <div key={title} className="rounded-lg border border-[#e5ebe7] bg-[#fafcfb] p-3.5">
@@ -1283,6 +1287,14 @@ function SensorRegistration({ monitoringSensorData = [] }) {
 }
 
 function SensorsPage({ monitoringSensorData = [], sensorHistory = {} }) {
+  const [sensorConfig, setSensorConfig] = useState({ soilWarning: 70, rainTrigger: 601, sensitivity: "medium" });
+  useEffect(() => {
+    if (!firebaseDatabase) return undefined;
+    return onValue(dbRef(firebaseDatabase, "sensorConfig"), (snapshot) => {
+      const value = snapshot.val() ?? {};
+      setSensorConfig({ soilWarning: Number(value.soil?.warning ?? 70), rainTrigger: Number(value.rain?.trigger ?? 601), sensitivity: value.sensitivity ?? "medium" });
+    });
+  }, []);
   const [activeTimeRange, setActiveTimeRange] = useState("24H");
   const rangeMilliseconds = { "1H": 60 * 60 * 1000, "6H": 6 * 60 * 60 * 1000, "24H": 24 * 60 * 60 * 1000, "7D": 7 * 24 * 60 * 60 * 1000 };
   const cutoff = Date.now() - rangeMilliseconds[activeTimeRange];
@@ -1386,7 +1398,7 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {} }) {
           </div>
         </section>
 
-        <MonitoringThresholdGuide />
+        <MonitoringThresholdGuide {...sensorConfig} />
       </div>
 
       <SensorRegistration monitoringSensorData={monitoringSensorData} />
