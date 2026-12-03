@@ -1197,18 +1197,26 @@ function DeviceManagement({ monitoringSensorData = [] }) {
   const [token, setToken] = useState("");
   const [location, setLocation] = useState("");
   const [busy, setBusy] = useState(false);
-  const authFetch = async (url, options = {}) => {
-    const idToken = await firebaseAuth?.currentUser?.getIdToken();
-    const response = await fetch(url, { ...options, headers: { "Content-Type": "application/json", ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}), ...(options.headers || {}) } });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || "Request failed");
-    return body;
-  };
-  const load = useCallback(async () => { try { setDevices(await authFetch("/api/devices")); } catch (error) { toast.error(error.message); } }, []);
-  useEffect(() => { load(); const timer = window.setInterval(load, 10000); return () => window.clearInterval(timer); }, [load]);
-  const register = async () => { setBusy(true); try { setNewDevice(await authFetch("/api/devices/register", { method: "POST", body: JSON.stringify({}) })); await load(); toast.success("Device registered"); } catch (error) { toast.error(error.message); } finally { setBusy(false); } };
-  const pair = async (event) => { event.preventDefault(); setBusy(true); try { await authFetch("/api/devices/pair", { method: "POST", body: JSON.stringify({ deviceId: token.split(":")[0].trim(), pairingToken: token.includes(":") ? token.split(":").slice(1).join(":").trim() : token.trim(), location }) }); setPairing(false); setToken(""); setLocation(""); await load(); toast.success("Device paired"); } catch (error) { toast.error(error.message); } finally { setBusy(false); } };
-  const unpair = async (deviceId) => { if (!window.confirm("Unpair this device? Historical readings will be preserved.")) return; try { await authFetch(`/api/devices/${encodeURIComponent(deviceId)}/unpair`, { method: "POST" }); await load(); } catch (error) { toast.error(error.message); } };
+  const load = useCallback(() => {
+    if (!firebaseDatabase) return;
+    return onValue(dbRef(firebaseDatabase, "monitoringDevices"), (snapshot) => setDevices(snapshot.val() ?? {}), () => toast.error("Unable to read monitoring devices from Firebase."));
+  }, []);
+  useEffect(() => load(), [load]);
+  useEffect(() => {
+    if (!firebaseDatabase) return;
+    return onValue(dbRef(firebaseDatabase, "deviceAnnouncements"), async (snapshot) => {
+      const announcements = snapshot.val() ?? {};
+      for (const [deviceId, announcement] of Object.entries(announcements)) {
+        const existing = devices[deviceId];
+        if (existing) continue;
+        const pairingToken = crypto.randomUUID().replaceAll("-", "");
+        await set(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`), { deviceId, name: "ESP32 Monitoring Device", pairingStatus: "unpaired", connectionStatus: "online", pairingToken, tokenExpiresAt: Date.now() + 86400000, createdAt: Date.now(), lastCommunicationAt: announcement.lastSeenAt, sensorTypes: ["rain", "soilMoisture", "tilt", "vibration"] });
+      }
+    });
+  }, [devices]);
+  const register = async () => toast.info("Power on an ESP32 to register it automatically.");
+  const pair = async (event) => { event.preventDefault(); setBusy(true); try { const deviceId = token.split(":")[0].trim(); await update(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`), { pairingStatus: "paired", pairingToken: null, tokenExpiresAt: null, assignedLocation: location, pairedAt: Date.now() }); setPairing(false); setToken(""); setLocation(""); toast.success("Device paired"); } catch (error) { toast.error(error.message); } finally { setBusy(false); } };
+  const unpair = async (deviceId) => { if (!window.confirm("Unpair this device? Historical readings will be preserved.")) return; try { await update(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`), { pairingStatus: "unpaired", assignedLocation: null, unpairedAt: Date.now() }); } catch (error) { toast.error(error.message); } };
   return <section className="dashboard-card p-5 sm:p-6">
     <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#edf0ed] pb-4"><div><h2 className="dashboard-section-title">ESP32 Monitoring Devices</h2><p className="mt-1 text-xs text-[#64748b]">One device groups the four environmental sensors and one deployment location.</p></div><div className="flex gap-2"><button type="button" onClick={() => setPairing(true)} className="rounded-lg border border-[#087442] px-3 py-2 text-xs font-bold text-[#087442]">Pair New Device</button><button type="button" disabled={busy} onClick={register} className="rounded-lg bg-[#087442] px-3 py-2 text-xs font-bold text-white">Register Device</button></div></div>
     <div className="mt-5 space-y-3">{Object.values(devices).length === 0 ? <p className="py-6 text-center text-xs text-[#64748b]">No ESP32 monitoring devices registered yet.</p> : Object.values(devices).map((device) => <div key={device.deviceId} className="rounded-xl border border-[#e3ebe5] p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="font-mono text-sm font-extrabold text-[#27352f]">{device.deviceId}</div><div className="mt-1 text-xs text-[#64748b]">{device.assignedLocation || "Not deployed"} · 4 sensors</div></div><div className="flex items-center gap-2"><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${device.pairingStatus === "paired" ? "bg-[#eaf7ee] text-[#15803d]" : "bg-[#fff7ed] text-[#c2410c]"}`}>{device.pairingStatus?.toUpperCase()}</span>{device.pairingStatus === "paired" && <button type="button" onClick={() => unpair(device.deviceId)} className="text-xs font-bold text-[#b42318]">Unpair</button>}</div></div><div className="mt-3 grid grid-cols-2 gap-2 text-[11px] text-[#64748b] sm:grid-cols-4"><span>Connection: <b className="text-[#27352f]">{device.connectionStatus || "offline"}</b></span><span>Rainfall</span><span>Soil Moisture</span><span>Tilt · Vibration</span></div></div>)}</div>
