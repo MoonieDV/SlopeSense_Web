@@ -1,6 +1,5 @@
 import "dotenv/config";
 import express from "express";
-import { createServer } from "http";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
@@ -13,9 +12,8 @@ import { createClient } from "@supabase/supabase-js";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-async function startServer() {
+export async function createApp() {
   const app = express();
-  const server = createServer(app);
   app.use(express.json({ limit: "8mb" }));
 
   const serviceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON
@@ -145,9 +143,11 @@ async function startServer() {
 
   const port = process.env.PORT || 3000;
 
-  server.listen(port, () => {
-    console.log(`Server running on http://localhost:${port}/`);
-  });
+  return app;
 }
 
-startServer().catch(console.error);
+if (!process.env.VERCEL) {
+  createApp().then((app) => app.listen(process.env.PORT || 3000, () => {
+    console.log(`Server running on http://localhost:${process.env.PORT || 3000}/`);
+  })).catch(console.error);
+}
