@@ -1223,15 +1223,44 @@ function DeviceManagement({ monitoringSensorData = [] }) {
   }, [devices]);
   const register = async () => toast.info("Power on an ESP32 to register it automatically.");
   const stopCamera = () => { streamRef.current?.getTracks().forEach((track) => track.stop()); streamRef.current = null; if (videoRef.current) videoRef.current.srcObject = null; };
-  const readQrValue = (value) => { const parsed = String(value || "").trim(); if (!parsed) return; const deviceId = parsed.split(":")[0].trim(); if (devices[deviceId]?.pairingStatus === "paired") { setScanError("This device is already paired and registered."); return; } setToken(parsed); setScanError(""); setPairMode("manual"); stopCamera(); };
+  const readQrValue = (value) => {
+    const parsed = String(value || "").trim();
+    if (!parsed) return;
+    let payload = parsed;
+    try {
+      const json = JSON.parse(parsed);
+      if (json && typeof json === "object" && json.deviceId) {
+        payload = `${json.deviceId}:${json.pairingToken || json.token || ""}`;
+      }
+    } catch {
+      // The firmware/web QR normally uses the compact DEVICE_ID:TOKEN format.
+    }
+    const deviceId = payload.split(":", 1)[0].trim().toUpperCase();
+    if (!/^SLOPE-[A-Z0-9-]{4,40}$/.test(deviceId)) {
+      setScanError("This QR does not contain a valid SlopeSense ESP32 Device ID.");
+      return;
+    }
+    const normalizedPayload = payload.replace(payload.split(":", 1)[0], deviceId);
+    if (devices[deviceId]?.pairingStatus === "paired") {
+      setScanError("This device is already paired and registered.");
+      setToken(normalizedPayload);
+      setPairMode("manual");
+      stopCamera();
+      return;
+    }
+    setToken(normalizedPayload);
+    setScanError("");
+    setPairMode("manual");
+    stopCamera();
+  };
   const scanCanvas = (source) => { const canvas = document.createElement("canvas"); const width = source.videoWidth || source.width; const height = source.videoHeight || source.height; if (!width || !height) return null; const scale = Math.min(1, 900 / Math.max(width, height)); canvas.width = Math.max(1, Math.floor(width * scale)); canvas.height = Math.max(1, Math.floor(height * scale)); const context = canvas.getContext("2d", { willReadFrequently: true }); context.drawImage(source, 0, 0, canvas.width, canvas.height); const image = context.getImageData(0, 0, canvas.width, canvas.height); return jsQR(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" })?.data || null; };
   const startCamera = async () => { setScanError(""); try { if (!window.isSecureContext) throw new Error("Camera access requires the deployed HTTPS site."); const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }); streamRef.current = stream; if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); } const scan = () => { if (!streamRef.current || !videoRef.current) return; const value = scanCanvas(videoRef.current); if (value) return readQrValue(value); scanFrameRef.current = window.setTimeout(() => window.requestAnimationFrame(scan), 120); }; scan(); } catch (error) { setScanError(error.message || "Unable to access the camera. Check browser permissions and HTTPS."); } };
   useEffect(() => () => { stopCamera(); if (scanFrameRef.current) cancelAnimationFrame(scanFrameRef.current); }, []);
   const handleQrFile = async (event) => { const file = event.target.files?.[0]; if (!file) return; try { const bitmap = await createImageBitmap(file); const value = scanCanvas(bitmap); bitmap.close(); if (!value) throw new Error("No QR code was found in that image."); readQrValue(value); } catch (error) { setScanError(error.message); } };
-  const pair = async (event) => { event.preventDefault(); setBusy(true); try { const deviceId = token.split(":")[0].trim().toUpperCase(); const snapshot = await get(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`)); const device = snapshot.val(); if (!device) throw new Error("Device ID was not found in Firebase. Wait for the ESP32 announcement, then scan again."); if (device.pairingStatus === "paired") throw new Error("This device is already paired and registered."); const scannedToken = token.includes(":") ? token.slice(token.indexOf(":") + 1).trim() : ""; if (scannedToken && device.pairingToken && scannedToken !== device.pairingToken) throw new Error("This QR token does not match the current pairing token."); await update(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`), { pairingStatus: "paired", pairingToken: null, tokenExpiresAt: null, pairingQrPayload: device.pairingQrPayload || token, assignedLocation: location.trim(), pairedAt: Date.now(), pairedByUid: firebaseAuth?.currentUser?.uid || null, pairedByEmail: firebaseAuth?.currentUser?.email || null }); setPairing(false); setToken(""); setLocation(""); stopCamera(); toast.success("Device paired to this admin account"); } catch (error) { toast.error(error.message); } finally { setBusy(false); } };
+  const pair = async (event) => { event.preventDefault(); setBusy(true); try { const deviceId = token.split(":")[0].trim().toUpperCase(); if (!/^SLOPE-[A-Z0-9-]{4,40}$/.test(deviceId)) throw new Error("Enter the actual ESP32 Device ID, for example SLOPE-1234ABCD."); const snapshot = await get(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`)); const device = snapshot.val(); if (!device) throw new Error(`Device ${deviceId} was not found in Firebase. Wait for the ESP32 announcement, then scan again.`); if (device.pairingStatus === "paired") throw new Error("This device is already paired and registered."); const scannedToken = token.includes(":") ? token.slice(token.indexOf(":") + 1).trim() : ""; if (scannedToken && device.pairingToken && scannedToken !== device.pairingToken) throw new Error("This QR token does not match the current pairing token."); await update(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`), { pairingStatus: "paired", pairingToken: null, tokenExpiresAt: null, pairingQrPayload: device.pairingQrPayload || `${deviceId}:${device.pairingToken || scannedToken}`, assignedLocation: location.trim(), pairedAt: Date.now(), pairedByUid: firebaseAuth?.currentUser?.uid || null, pairedByEmail: firebaseAuth?.currentUser?.email || null }); setPairing(false); setToken(""); setLocation(""); stopCamera(); toast.success("Device paired to this admin account"); } catch (error) { toast.error(error.message); } finally { setBusy(false); } };
   const unpair = async (deviceId) => { if (!window.confirm("Unpair this device? Historical readings will be preserved.")) return; try { await update(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`), { pairingStatus: "unpaired", assignedLocation: null, unpairedAt: Date.now() }); } catch (error) { toast.error(error.message); } };
   const unlink = async (deviceId) => { if (!window.confirm("Unlink this device from the current admin account? Historical readings will be preserved.")) return; try { const pairingToken = crypto.randomUUID().replaceAll("-", ""); await update(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`), { pairingStatus: "unpaired", pairingToken, pairingQrPayload: `${deviceId}:${pairingToken}`, tokenExpiresAt: Date.now() + 86400000, assignedLocation: null, pairedByUid: null, pairedByEmail: null, unlinkedAt: Date.now() }); toast.success("Device unlinked and ready to pair again"); } catch (error) { toast.error(error.message); } };
-  const qrUrl = (device) => `https://quickchart.io/qr?size=800&margin=2&text=${encodeURIComponent(device.pairingToken || device.pairingQrPayload || device.deviceId)}`;
+  const qrUrl = (device) => `https://quickchart.io/qr?size=800&margin=2&text=${encodeURIComponent(device.pairingQrPayload || `${device.deviceId}:${device.pairingToken || ""}`)}`;
   const downloadQr = (device) => { const link = document.createElement("a"); link.href = qrUrl(device); link.download = `${device.deviceId}-pairing-qr.png`; link.target = "_blank"; link.rel = "noopener"; link.click(); };
   const printQr = (device) => { const printWindow = window.open("", "_blank", "noopener,noreferrer,width=700,height=800"); if (!printWindow) return toast.error("Allow pop-ups to print the QR code."); printWindow.document.write(`<html><head><title>${device.deviceId} Pairing QR</title><style>body{font-family:Arial;text-align:center;padding:32px}img{width:420px;max-width:90vw}h1{font-size:22px}p{font-family:monospace}</style></head><body><h1>SlopeSense ESP32 Pairing</h1><p>${device.deviceId}</p><img src="${qrUrl(device)}" onload="window.print()" /></body></html>`); printWindow.document.close(); };
   return <section className="dashboard-card p-5 sm:p-6">
