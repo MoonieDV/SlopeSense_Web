@@ -1193,6 +1193,7 @@ const buildFallbackEnvironmentalEvents = (now = Date.now()) => [
 
 function DeviceManagement({ monitoringSensorData = [], onSelectDevice }) {
   const [devices, setDevices] = useState({});
+  const devicesRef = useRef({});
   const [pairing, setPairing] = useState(false);
   const [token, setToken] = useState("");
   const [location, setLocation] = useState("");
@@ -1205,7 +1206,11 @@ function DeviceManagement({ monitoringSensorData = [], onSelectDevice }) {
   const scanFrameRef = useRef(null);
   const load = useCallback(() => {
     if (!firebaseDatabase) return;
-    return onValue(dbRef(firebaseDatabase, "monitoringDevices"), (snapshot) => setDevices(snapshot.val() ?? {}), () => toast.error("Unable to read monitoring devices from Firebase."));
+    return onValue(dbRef(firebaseDatabase, "monitoringDevices"), (snapshot) => {
+      const nextDevices = snapshot.val() ?? {};
+      devicesRef.current = nextDevices;
+      setDevices(nextDevices);
+    }, () => toast.error("Unable to read monitoring devices from Firebase."));
   }, []);
   useEffect(() => load(), [load]);
   useEffect(() => {
@@ -1213,13 +1218,13 @@ function DeviceManagement({ monitoringSensorData = [], onSelectDevice }) {
     return onValue(dbRef(firebaseDatabase, "deviceAnnouncements"), async (snapshot) => {
       const announcements = snapshot.val() ?? {};
       for (const [deviceId, announcement] of Object.entries(announcements)) {
-        const existing = devices[deviceId];
+        const existing = devicesRef.current[deviceId];
         if (existing) continue;
         const pairingToken = crypto.randomUUID().replaceAll("-", "");
         await set(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`), { deviceId, name: "ESP32 Monitoring Device", pairingStatus: "unpaired", connectionStatus: "online", pairingToken, pairingQrPayload: `${deviceId}:${pairingToken}`, tokenExpiresAt: Date.now() + 86400000, createdAt: Date.now(), lastCommunicationAt: announcement.lastSeenAt, sensorTypes: ["rain", "soilMoisture", "tilt", "vibration"] });
       }
     });
-  }, [devices]);
+  }, []);
   const stopCamera = () => { streamRef.current?.getTracks().forEach((track) => track.stop()); streamRef.current = null; if (videoRef.current) videoRef.current.srcObject = null; };
   const readQrValue = (value) => {
     const parsed = String(value || "").trim();
