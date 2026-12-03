@@ -7,6 +7,7 @@ import { fileURLToPath } from "url";
 import crypto from "node:crypto";
 import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { getAuth as getAdminAuth } from "firebase-admin/auth";
+import { getDatabase } from "firebase-admin/database";
 import { createClient } from "@supabase/supabase-js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -20,10 +21,87 @@ async function startServer() {
   const serviceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON
     ? JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON)
     : undefined;
-  const adminApp = getApps()[0] ?? initializeApp(serviceAccount ? { credential: cert(serviceAccount) } : undefined);
+  const databaseURL = process.env.FIREBASE_DATABASE_URL || process.env.VITE_FIREBASE_DATABASE_URL;
+  const deviceAnnounceSecret = process.env.DEVICE_ANNOUNCE_SECRET;
+  const adminApp = getApps()[0] ?? initializeApp({
+    ...(serviceAccount ? { credential: cert(serviceAccount) } : {}),
+    ...(databaseURL ? { databaseURL } : {}),
+  });
   const adminAuth = getAdminAuth(adminApp);
+  const adminDatabase = getDatabase(adminApp);
   const supabase = createClient(process.env.VITE_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
   const bucket = process.env.SUPABASE_BUCKET || "incident-images";
+
+  app.post("/api/devices/announce", async (req, res) => {
+    try {
+      if (!deviceAnnounceSecret || req.header("x-device-secret") !== deviceAnnounceSecret) return res.status(401).json({ error: "Unauthorized device announcement." });
+      const deviceId = String(req.body?.deviceId || "").trim();
+      if (!/^SLOPE-[A-Z0-9-]{4,40}$/.test(deviceId)) return res.status(400).json({ error: "Invalid device ID." });
+      const ref = adminDatabase.ref(`monitoringDevices/${deviceId}`);
+      const existing = await ref.get();
+      if (existing.exists()) return res.json({ created: false, device: existing.val() });
+      const pairingToken = crypto.randomBytes(24).toString("base64url");
+      const now = Date.now();
+      const device = { deviceId, name: "ESP32 Monitoring Device", pairingStatus: "unpaired", connectionStatus: "online", tokenHash: crypto.createHash("sha256").update(pairingToken).digest("hex"), pairingToken, tokenExpiresAt: now + 24 * 60 * 60 * 1000, createdAt: now, lastCommunicationAt: now, sensorTypes: ["rain", "soilMoisture", "tilt", "vibration"] };
+      const created = await ref.transaction((value) => value ?? device);
+      const result = created.snapshot.val();
+      const token = result.tokenHash === device.tokenHash ? pairingToken : undefined;
+      res.status(201).json({ created: created.committed, device: result, ...(token ? { pairingToken: token } : {}) });
+    } catch (error) { console.error("Device announcement failed", error); res.status(500).json({ error: "Unable to announce device." }); }
+  });
+
+  const requireAdmin = async (req: express.Request) => {
+    const authorization = req.header("authorization") ?? "";
+    const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+    const decoded = await adminAuth.verifyIdToken(token);
+    const role = String(decoded.role ?? decoded.userRole ?? "").toLowerCase();
+    if (decoded.admin !== true && !["admin", "administrator", "bdrrmc"].includes(role)) {
+      const error = new Error("Administrator access is required.");
+      (error as Error & { status?: number }).status = 403;
+      throw error;
+    }
+    return decoded;
+  };
+
+  app.get("/api/devices", async (req, res) => {
+    try { await requireAdmin(req); res.json((await adminDatabase.ref("monitoringDevices").get()).val() ?? {}); }
+    catch (error) { res.status((error as { status?: number }).status ?? 401).json({ error: "Unable to load monitoring devices." }); }
+  });
+
+  app.post("/api/devices/register", async (req, res) => {
+    try {
+      const decoded = await requireAdmin(req);
+      const deviceId = `SLOPE-${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
+      const pairingToken = crypto.randomBytes(24).toString("base64url");
+      const tokenHash = crypto.createHash("sha256").update(pairingToken).digest("hex");
+      const now = Date.now();
+      await adminDatabase.ref(`monitoringDevices/${deviceId}`).set({ deviceId, name: req.body?.name?.trim() || "ESP32 Monitoring Device", pairingStatus: "unpaired", connectionStatus: "offline", tokenHash, tokenExpiresAt: now + 24 * 60 * 60 * 1000, createdAt: now, createdBy: decoded.uid, sensorTypes: ["rain", "soilMoisture", "tilt", "vibration"] });
+      res.status(201).json({ deviceId, pairingToken, expiresAt: now + 24 * 60 * 60 * 1000 });
+    } catch (error) { res.status((error as { status?: number }).status ?? 401).json({ error: "Unable to register monitoring device." }); }
+  });
+
+  app.post("/api/devices/pair", async (req, res) => {
+    try {
+      const decoded = await requireAdmin(req);
+      const { deviceId, pairingToken, location } = req.body ?? {};
+      if (!deviceId || !pairingToken || !location?.trim()) return res.status(400).json({ error: "Device, pairing token, and deployment location are required." });
+      const deviceRef = adminDatabase.ref(`monitoringDevices/${deviceId}`);
+      const result = await deviceRef.transaction((device: any) => {
+        if (!device) return;
+        if (device.pairingStatus === "paired") return;
+        const hash = crypto.createHash("sha256").update(String(pairingToken)).digest("hex");
+        if (device.tokenHash !== hash || Number(device.tokenExpiresAt) < Date.now()) return;
+        return { ...device, pairingStatus: "paired", pairingToken: null, pairingTokenHash: hash, tokenHash: null, tokenExpiresAt: null, assignedLocation: location.trim(), pairedAt: Date.now(), pairedBy: decoded.uid };
+      });
+      if (!result.committed) return res.status(409).json({ error: "The token is invalid, expired, or the device is already paired." });
+      res.json(result.snapshot.val());
+    } catch (error) { res.status((error as { status?: number }).status ?? 401).json({ error: "Unable to pair monitoring device." }); }
+  });
+
+  app.post("/api/devices/:deviceId/unpair", async (req, res) => {
+    try { const decoded = await requireAdmin(req); const ref = adminDatabase.ref(`monitoringDevices/${req.params.deviceId}`); await ref.update({ pairingStatus: "unpaired", assignedLocation: null, unpairedAt: Date.now(), unpairedBy: decoded.uid }); res.json({ ok: true }); }
+    catch (error) { res.status((error as { status?: number }).status ?? 401).json({ error: "Unable to unpair monitoring device." }); }
+  });
 
   app.post("/api/incident-images", async (req, res) => {
     try {

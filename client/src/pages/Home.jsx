@@ -131,24 +131,32 @@ const getDetectionState = (sensor = {}, candidateFields = []) => {
 const SENSOR_HEARTBEAT_TIMEOUT_MS = 10 * 60 * 1000;
 
 const getSensorTimestamp = (sensor = {}) => {
-  const raw = sensor.updatedAt ?? sensor.receivedAt ?? sensor.timestamp;
-  if (raw === undefined || raw === null || raw === "") return 0;
+  for (const raw of [sensor.updatedAt, sensor.receivedAt, sensor.timestamp]) {
+    if (raw === undefined || raw === null || raw === "") continue;
 
-  const numeric = Number(raw);
-  if (Number.isFinite(numeric) && numeric > 0) {
-    // Firebase/firmware timestamps may be in seconds or milliseconds.
-    return numeric < 100000000000 ? numeric * 1000 : numeric;
+    const numeric = Number(raw);
+    if (Number.isFinite(numeric) && numeric > 0) {
+      // Ignore MCU uptime values (for example Arduino millis()), which are
+      // not wall-clock timestamps and would otherwise look misleadingly new.
+      const timestamp = numeric < 100000000000 ? numeric * 1000 : numeric;
+      if (timestamp >= Date.UTC(2020, 0, 1)) return timestamp;
+      continue;
+    }
+
+    const parsed = Date.parse(String(raw));
+    if (Number.isFinite(parsed) && parsed >= Date.UTC(2020, 0, 1)) return parsed;
   }
 
-  const parsed = Date.parse(String(raw));
-  return Number.isFinite(parsed) ? parsed : 0;
+  return 0;
 };
 
 const isSensorOffline = (sensor = {}) => {
   if (!sensor || Object.keys(sensor).length === 0) return true;
 
-  const updatedAt = getSensorTimestamp(sensor);
-  return updatedAt <= 0 || Date.now() - updatedAt > SENSOR_HEARTBEAT_TIMEOUT_MS;
+  // lastSeenAt is the browser receipt time fallback for firmware that sends
+  // uptime instead of an epoch timestamp.
+  const lastSeenAt = getSensorTimestamp(sensor) || Number(sensor.lastSeenAt);
+  return !Number.isFinite(lastSeenAt) || lastSeenAt <= 0 || Date.now() - lastSeenAt > SENSOR_HEARTBEAT_TIMEOUT_MS;
 };
 
 const buildSensorData = (liveSensors = {}) => {
@@ -1182,6 +1190,33 @@ const buildFallbackEnvironmentalEvents = (now = Date.now()) => [
   { timestamp: now - 2 * 60 * 60 * 1000, event: "Rainfall is light", reading: "138 ADC · Light", status: "NORMAL", isFallback: true },
 ];
 
+function DeviceManagement({ monitoringSensorData = [] }) {
+  const [devices, setDevices] = useState({});
+  const [newDevice, setNewDevice] = useState(null);
+  const [pairing, setPairing] = useState(false);
+  const [token, setToken] = useState("");
+  const [location, setLocation] = useState("");
+  const [busy, setBusy] = useState(false);
+  const authFetch = async (url, options = {}) => {
+    const idToken = await firebaseAuth?.currentUser?.getIdToken();
+    const response = await fetch(url, { ...options, headers: { "Content-Type": "application/json", ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}), ...(options.headers || {}) } });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || "Request failed");
+    return body;
+  };
+  const load = useCallback(async () => { try { setDevices(await authFetch("/api/devices")); } catch (error) { toast.error(error.message); } }, []);
+  useEffect(() => { load(); const timer = window.setInterval(load, 10000); return () => window.clearInterval(timer); }, [load]);
+  const register = async () => { setBusy(true); try { setNewDevice(await authFetch("/api/devices/register", { method: "POST", body: JSON.stringify({}) })); await load(); toast.success("Device registered"); } catch (error) { toast.error(error.message); } finally { setBusy(false); } };
+  const pair = async (event) => { event.preventDefault(); setBusy(true); try { await authFetch("/api/devices/pair", { method: "POST", body: JSON.stringify({ deviceId: token.split(":")[0].trim(), pairingToken: token.includes(":") ? token.split(":").slice(1).join(":").trim() : token.trim(), location }) }); setPairing(false); setToken(""); setLocation(""); await load(); toast.success("Device paired"); } catch (error) { toast.error(error.message); } finally { setBusy(false); } };
+  const unpair = async (deviceId) => { if (!window.confirm("Unpair this device? Historical readings will be preserved.")) return; try { await authFetch(`/api/devices/${encodeURIComponent(deviceId)}/unpair`, { method: "POST" }); await load(); } catch (error) { toast.error(error.message); } };
+  return <section className="dashboard-card p-5 sm:p-6">
+    <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#edf0ed] pb-4"><div><h2 className="dashboard-section-title">ESP32 Monitoring Devices</h2><p className="mt-1 text-xs text-[#64748b]">One device groups the four environmental sensors and one deployment location.</p></div><div className="flex gap-2"><button type="button" onClick={() => setPairing(true)} className="rounded-lg border border-[#087442] px-3 py-2 text-xs font-bold text-[#087442]">Pair New Device</button><button type="button" disabled={busy} onClick={register} className="rounded-lg bg-[#087442] px-3 py-2 text-xs font-bold text-white">Register Device</button></div></div>
+    <div className="mt-5 space-y-3">{Object.values(devices).length === 0 ? <p className="py-6 text-center text-xs text-[#64748b]">No ESP32 monitoring devices registered yet.</p> : Object.values(devices).map((device) => <div key={device.deviceId} className="rounded-xl border border-[#e3ebe5] p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="font-mono text-sm font-extrabold text-[#27352f]">{device.deviceId}</div><div className="mt-1 text-xs text-[#64748b]">{device.assignedLocation || "Not deployed"} · 4 sensors</div></div><div className="flex items-center gap-2"><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${device.pairingStatus === "paired" ? "bg-[#eaf7ee] text-[#15803d]" : "bg-[#fff7ed] text-[#c2410c]"}`}>{device.pairingStatus?.toUpperCase()}</span>{device.pairingStatus === "paired" && <button type="button" onClick={() => unpair(device.deviceId)} className="text-xs font-bold text-[#b42318]">Unpair</button>}</div></div><div className="mt-3 grid grid-cols-2 gap-2 text-[11px] text-[#64748b] sm:grid-cols-4"><span>Connection: <b className="text-[#27352f]">{device.connectionStatus || "offline"}</b></span><span>Rainfall</span><span>Soil Moisture</span><span>Tilt · Vibration</span></div></div>)}</div>
+    {Object.values(devices).filter((device) => device.pairingStatus === "unpaired" && device.pairingToken).map((device) => <div key={`qr-${device.deviceId}`} className="mt-5 rounded-xl border border-[#b9d8c5] bg-[#f6fbf7] p-4"><div className="text-xs font-bold text-[#087442]">New unpaired ESP32 detected — attach this QR code</div><div className="mt-1 font-mono text-sm font-extrabold">{device.deviceId}</div><img className="mx-auto mt-4 h-48 w-48" alt={`Pairing QR code for ${device.deviceId}`} src={`https://quickchart.io/qr?size=240&text=${encodeURIComponent(`${device.deviceId}:${device.pairingToken}`)}`} /><p className="mt-2 text-center text-[10px] text-[#64748b]">Token expires {new Date(device.tokenExpiresAt).toLocaleString()}</p></div>)}
+    {pairing && <><button type="button" onClick={() => setPairing(false)} className="fixed inset-0 z-40 bg-slate-950/30" /><div className="fixed inset-x-4 top-1/2 z-50 mx-auto max-w-md -translate-y-1/2 rounded-2xl bg-white p-6 shadow-2xl"><div className="flex items-start justify-between"><div><h3 className="text-lg font-extrabold text-[#111827]">Pair New Device</h3><p className="mt-1 text-xs text-[#64748b]">Scan the enclosure QR code, or paste its device ID and token as <code>ID:TOKEN</code>.</p></div><button type="button" onClick={() => setPairing(false)}><X size={18} /></button></div><form onSubmit={pair} className="mt-5"><input required value={token} onChange={(e) => setToken(e.target.value)} placeholder="SLOPE-...:token" className="w-full rounded-lg border border-[#dfe7e1] px-3 py-3 text-xs outline-none focus:border-[#087442]" /><input required value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Assigned barangay / deployment location" className="mt-3 w-full rounded-lg border border-[#dfe7e1] px-3 py-3 text-xs outline-none focus:border-[#087442]" /><button disabled={busy} className="mt-4 w-full rounded-lg bg-[#087442] px-4 py-3 text-xs font-bold text-white">{busy ? "Validating..." : "Validate and Pair"}</button></form></div></>}
+  </section>;
+}
+
 function SensorRegistration({ monitoringSensorData = [] }) {
   const [assignments, setAssignments] = useState({});
   const [selectedId, setSelectedId] = useState(null);
@@ -1312,6 +1347,7 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {} }) {
 
   return (
     <div className="space-y-6">
+      <DeviceManagement monitoringSensorData={monitoringSensorData} />
       <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
         {monitoringSensorData.map((sensor) => (
           <MonitoringSensorCard key={sensor.name} sensor={sensor} />
@@ -1401,7 +1437,6 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {} }) {
         <MonitoringThresholdGuide {...sensorConfig} />
       </div>
 
-      <SensorRegistration monitoringSensorData={monitoringSensorData} />
     </div>
   );
 }
@@ -5215,12 +5250,14 @@ export default function Home() {
           sensorType: soil.sensorType ?? "soilMoisture",
           updatedAt: getSensorTimestamp(soil),
           receivedAt: getSensorTimestamp(soil),
+          lastSeenAt: getSensorTimestamp(soil) ? undefined : Date.now(),
         },
         rain: Object.keys(rain).length === 0 ? {} : {
           rawValue: Number(rain.rawValue ?? 0),
           level: rain.level ?? "DRY",
           updatedAt: getSensorTimestamp(rain),
           receivedAt: getSensorTimestamp(rain),
+          lastSeenAt: getSensorTimestamp(rain) ? undefined : Date.now(),
         },
         tilt: Object.keys(tilt).length === 0 ? {} : {
           tiltDetected: getDetectionState(tilt, ["tiltDetected", "detected", "value", "level", "status"]),
@@ -5229,6 +5266,7 @@ export default function Home() {
           tiltChange: Number(tilt.tiltChange ?? tilt.changeX ?? tilt.changeY ?? 0),
           updatedAt: getSensorTimestamp(tilt),
           receivedAt: getSensorTimestamp(tilt),
+          lastSeenAt: getSensorTimestamp(tilt) ? undefined : Date.now(),
         },
         vibration: Object.keys(vibration).length === 0 ? {} : {
           vibrationDetected: getDetectionState(vibration, ["vibrationDetected", "detected", "value", "level", "status"]),
@@ -5237,6 +5275,7 @@ export default function Home() {
           vibrationValue: Number(vibration.value ?? vibration.rawValue ?? 0),
           updatedAt: getSensorTimestamp(vibration),
           receivedAt: getSensorTimestamp(vibration),
+          lastSeenAt: getSensorTimestamp(vibration) ? undefined : Date.now(),
         },
       };
 
