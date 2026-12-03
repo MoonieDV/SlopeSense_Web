@@ -1445,7 +1445,7 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {} }) {
       </section>
 
       <div className="grid gap-6 lg:grid-cols-[1.6fr_1fr]">
-        <section className="dashboard-card p-5 sm:p-6">
+        <section className="environment-history dashboard-card p-4 sm:p-6">
           <h2 className="dashboard-section-title">
             Environmental Event History
           </h2>
@@ -1464,10 +1464,10 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {} }) {
                   <tr><td colSpan={4} className="py-10 text-center text-xs text-[#64748b]">No meaningful environmental events are stored in Firebase yet.</td></tr>
                 ) : environmentalEvents.map((row) => (
                   <tr key={`${row.timestamp}-${row.event}`} className={`text-xs text-[#475569] hover:bg-[#f8fbf9] ${row.isFallback ? "bg-[#fffdf5]" : ""}`}>
-                    <td className="py-3.5 pr-4 whitespace-nowrap">{new Date(row.timestamp).toLocaleString([], { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}</td>
-                    <td className="py-3.5 pr-4 font-bold text-[#1e293b]">{row.event}</td>
-                    <td className="py-3.5 pr-4 whitespace-nowrap">{row.reading}</td>
-                    <td className="py-3.5 text-right whitespace-nowrap">
+                    <td data-label="Time" className="py-3.5 pr-4 whitespace-nowrap">{new Date(row.timestamp).toLocaleString([], { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}</td>
+                    <td data-label="Event" className="py-3.5 pr-4 font-bold text-[#1e293b]">{row.event}</td>
+                    <td data-label="Reading / Condition" className="py-3.5 pr-4 whitespace-nowrap">{row.reading}</td>
+                    <td data-label="Status" className="py-3.5 text-right whitespace-nowrap">
                       <span
                         className={`inline-block rounded px-2.5 py-0.5 text-[0.65rem] font-extrabold tracking-wider ${
                           row.status === "DANGER"
@@ -1492,7 +1492,9 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {} }) {
           </div>
         </section>
 
-        <MonitoringThresholdGuide {...sensorConfig} />
+        <div className="threshold-guide min-w-0">
+          <MonitoringThresholdGuide {...sensorConfig} />
+        </div>
       </div>
 
     </div>
