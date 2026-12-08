@@ -1,0 +1,26 @@
+{
+	"folders": [
+		{
+			"path": "../../SlopeFlut/slopesense-mobile"
+		},
+		{
+			"path": "../../SlopSense_Sensors/raindrop_module_slopesense/raindrop_sensor"
+		},
+		{
+			"path": "../../SlopSense_Sensors/soil_moisture_sensor_slopesense"
+		},
+		{
+			"path": "../../SlopSense_Sensors/tilt_sensor_slopesense/tilt_sensor"
+		},
+		{
+			"path": "."
+		},
+		{
+			"path": "../../SlopSense_Sensors/vibration_sensor_slopesense/vibration_sensor"
+		},
+		{
+			"path": "../../SlopSense_Sensors/combined_sensor_slopesense/combined_sensors"
+		}
+	],
+	"settings": {}
+}

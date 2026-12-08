@@ -185,7 +185,8 @@
   background-image: url("/BackgrounfSlope.png");
   background-repeat: no-repeat;
   background-position: left bottom;
-  background-size: auto 47%;
+  /* Scale from the sidebar width so the artwork remains proportional at every viewport size. */
+  background-size: 100% auto;
 }
 .sidebar-terrain::before {
   content: none;
