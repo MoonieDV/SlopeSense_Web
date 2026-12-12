@@ -1250,7 +1250,9 @@ function DeviceManagement({ monitoringSensorData = [], onSelectDevice, currentUs
     }
     const normalizedPayload = payload.replace(payload.split(":", 1)[0], deviceId);
     if (devices[deviceId]?.pairingStatus === "paired") {
-      setScanError("This device is already paired and registered.");
+      const message = "This device is already paired and registered.";
+      setScanError(message);
+      toast.error(message);
       setToken(normalizedPayload);
       setPairMode("manual");
       stopCamera();
@@ -5111,8 +5113,8 @@ function Login({ onEnter, onForgotPassword }) {
 export default function Home() {
   const defaultProfile = {
     fullName: "BDRRMC Admin",
-    email: "fiftydollbro@gmail.com",
-    phone: "0917 123 4567",
+    email: "",
+    phone: "",
     role: "Administrator",
     office: "BDRRMC Administrator",
     barangay: "Malinao",
@@ -5167,6 +5169,32 @@ export default function Home() {
       return defaultProfile;
     }
   });
+
+  useEffect(() => {
+    if (!firebaseDatabase || !authUser?.uid) return undefined;
+
+    const profileRef = dbRef(firebaseDatabase, `users/${authUser.uid}`);
+    const unsubscribe = onValue(profileRef, (snapshot) => {
+      const account = snapshot.val() ?? {};
+
+      setProfile((previous) => ({
+        ...previous,
+        fullName: authUser.displayName?.trim() || account.displayName?.trim() || previous.fullName,
+        email: authUser.email || account.email || "",
+        phone: account.phone || "",
+      }));
+    }, (error) => {
+      console.error("Unable to read Firebase profile data:", error);
+      setProfile((previous) => ({
+        ...previous,
+        fullName: authUser.displayName?.trim() || previous.fullName,
+        email: authUser.email || "",
+        phone: "",
+      }));
+    });
+
+    return () => unsubscribe();
+  }, [authUser]);
   const [preferences, setPreferences] = useState(() => {
     try {
       const saved = localStorage.getItem("slopesense-notifications");
