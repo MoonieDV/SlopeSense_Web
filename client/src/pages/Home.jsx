@@ -9,6 +9,7 @@ import {
   signInWithEmailAndPassword,
   signOut,
   updatePassword,
+  updateProfile,
   verifyPasswordResetCode,
 } from "firebase/auth";
 import {
@@ -4265,7 +4266,7 @@ function DataPage({ kind }) {
 
 function ProfilePage() { return <div className="max-w-2xl rounded-xl border border-[#e4e8e5] bg-white p-6"><div className="flex items-center gap-4 border-b border-[#edf0ed] pb-5"><div className="grid h-16 w-16 place-items-center rounded-full bg-[#e0f1e7] text-[#087442]"><UserRound size={28} /></div><div><h2 className="text-lg font-extrabold text-[#27352f]">BDRRMC Admin</h2><p className="text-xs text-[#7e8983]">Administrator · Barangay Malinao, Ormoc City</p></div></div><div className="mt-6 grid gap-4 sm:grid-cols-2"><label className="text-xs font-bold text-[#65746c]">Full name<input className="mt-2 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm font-normal outline-none focus:border-[#087442]" value="BDRRMC Admin" readOnly /></label><label className="text-xs font-bold text-[#65746c]">Email address<input className="mt-2 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm font-normal outline-none focus:border-[#087442]" value="admin@slopesense.demo" readOnly /></label></div><button className="mt-6 rounded-lg bg-[#087442] px-4 py-2.5 text-xs font-bold text-white">Save changes</button></div>; }
 
-function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences }) {
+function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences, currentUser }) {
   const [isEditing, setIsEditing] = useState(false);
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -4280,16 +4281,35 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
     setProfile((previous) => ({ ...previous, [field]: event.target.value }));
   };
 
-  const handleSaveProfile = () => {
+  const handleSaveProfile = async () => {
     setSavingProfile(true);
-    setTimeout(() => {
+    try {
+      const displayName = profile.fullName?.trim() || "BDRRMC Admin";
+      const user = currentUser || firebaseAuth?.currentUser;
+
+      if (!user?.uid || !firebaseDatabase) {
+        throw new Error("Your account profile is not available right now.");
+      }
+
+      await update(dbRef(firebaseDatabase, `users/${user.uid}`), {
+        displayName,
+        phone: profile.phone?.trim() || "",
+        updatedAt: new Date().toISOString(),
+      });
+      await updateProfile(user, { displayName });
+
+      setProfile((previous) => ({ ...previous, fullName: displayName }));
       setSavingProfile(false);
       setIsEditing(false);
-      setProfile((previous) => ({ ...previous, lastLogin: previous.lastLogin }));
       toast.success("Profile updated", {
         description: "Your account details have been saved.",
       });
-    }, 250);
+    } catch (error) {
+      setSavingProfile(false);
+      toast.error("Unable to update profile", {
+        description: error?.message || "Please try again.",
+      });
+    }
   };
 
   const handleTogglePreference = (key) => {
@@ -5162,12 +5182,7 @@ export default function Home() {
   const [markAllAlertsTrigger, setMarkAllAlertsTrigger] = useState(0);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [profile, setProfile] = useState(() => {
-    try {
-      const saved = localStorage.getItem("slopesense-profile");
-      return saved ? JSON.parse(saved) : defaultProfile;
-    } catch {
-      return defaultProfile;
-    }
+    return defaultProfile;
   });
 
   useEffect(() => {
@@ -5179,7 +5194,7 @@ export default function Home() {
 
       setProfile((previous) => ({
         ...previous,
-        fullName: authUser.displayName?.trim() || account.displayName?.trim() || previous.fullName,
+        fullName: account.displayName?.trim() || authUser.displayName?.trim() || "BDRRMC Admin",
         email: authUser.email || account.email || "",
         phone: account.phone || "",
       }));
@@ -5187,7 +5202,7 @@ export default function Home() {
       console.error("Unable to read Firebase profile data:", error);
       setProfile((previous) => ({
         ...previous,
-        fullName: authUser.displayName?.trim() || previous.fullName,
+        fullName: authUser.displayName?.trim() || "BDRRMC Admin",
         email: authUser.email || "",
         phone: "",
       }));
@@ -5292,10 +5307,6 @@ export default function Home() {
       });
     }
   };
-
-  useEffect(() => {
-    localStorage.setItem("slopesense-profile", JSON.stringify(profile));
-  }, [profile]);
 
   useEffect(() => {
     localStorage.setItem("slopesense-notifications", JSON.stringify(preferences));
@@ -5739,7 +5750,7 @@ export default function Home() {
                     setAnnouncementFormOpen={setAnnouncementFormOpen}
                   />
                 )}
-                {page === "profile" && <ReferenceProfilePage profile={profile} setProfile={setProfile} preferences={preferences} setPreferences={setPreferences} />}
+                {page === "profile" && <ReferenceProfilePage profile={profile} setProfile={setProfile} preferences={preferences} setPreferences={setPreferences} currentUser={authUser} />}
               </motion.div>
             </AnimatePresence>
           </main>
