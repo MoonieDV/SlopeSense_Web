@@ -4276,6 +4276,12 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
     newPassword: "",
     confirmPassword: "",
   });
+  const accountId = currentUser?.uid ? `BDRRMC-ADMIN-${currentUser.uid.slice(0, 8).toUpperCase()}` : "BDRRMC-ADMIN-";
+  const formatAccountDate = (value) => value ? new Date(value).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }) : "Not available";
+  const activityRows = [
+    currentUser?.metadata?.lastSignInTime && [formatAccountDate(currentUser.metadata.lastSignInTime), "Login", "Successful login", "Unavailable"],
+    profile.updatedAt && [formatAccountDate(profile.updatedAt), "Updated Profile", "Profile information updated", "Unavailable"],
+  ].filter(Boolean);
 
   const handleProfileFieldChange = (field) => (event) => {
     setProfile((previous) => ({ ...previous, [field]: event.target.value }));
@@ -4405,7 +4411,7 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
           </button>
           <dl className="grid grid-cols-[130px_1fr] gap-x-4 gap-y-2.5 pr-28 text-xs">
             <dt className="font-medium text-[#64748b]">Account ID</dt>
-            <dd className="font-bold text-[#1e293b]">BDRRMC-ADMIN-001</dd>
+            <dd className="font-bold text-[#1e293b]">{accountId}</dd>
             <dt className="font-medium text-[#64748b]">Role</dt>
             <dd className="font-bold text-[#1e293b]">{profile.role}</dd>
             <dt className="font-medium text-[#64748b]">Office / Position</dt>
@@ -4415,9 +4421,9 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
             <dt className="font-medium text-[#64748b]">Municipality / City</dt>
             <dd className="font-bold text-[#1e293b]">{profile.city}</dd>
             <dt className="font-medium text-[#64748b]">Member Since</dt>
-            <dd className="font-bold text-[#1e293b]">{profile.memberSince}</dd>
+            <dd className="font-bold text-[#1e293b]">{formatAccountDate(profile.memberSince)}</dd>
             <dt className="font-medium text-[#64748b]">Last Login</dt>
-            <dd className="font-bold text-[#1e293b]">{profile.lastLogin}</dd>
+            <dd className="font-bold text-[#1e293b]">{formatAccountDate(profile.lastLogin)}</dd>
           </dl>
         </div>
       </section>
@@ -4550,25 +4556,17 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#f1f5f9]">
-                  {[
-                    ["May 27, 2025 10:42 AM", "Login", "Successful login", "192.168.1.10"],
-                    ["May 27, 2025 09:15 AM", "Viewed Reports", "Incident list viewed", "192.168.1.10"],
-                    ["May 26, 2025 04:30 PM", "Created Announcement", "Heavy Rainfall Advisory", "192.168.1.12"],
-                    ["May 26, 2025 02:10 PM", "Updated Profile", "Profile information updated", "192.168.1.12"],
-                  ].map((row) => (
+                  {activityRows.length ? activityRows.map((row) => (
                     <tr key={row[0]} className="text-xs text-[#475569]">
                       <td className="py-2.5 pr-3 whitespace-nowrap">{row[0]}</td>
                       <td className="py-2.5 pr-3 font-bold text-[#15803d] whitespace-nowrap">{row[1]}</td>
                       <td className="py-2.5 pr-3">{row[2]}</td>
                       <td className="py-2.5 font-mono text-[11px] text-[#64748b]">{row[3]}</td>
                     </tr>
-                  ))}
+                  )) : <tr><td colSpan="4" className="py-4 text-center text-[#64748b]">No account activity available.</td></tr>}
                 </tbody>
               </table>
             </div>
-            <button className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-[#087442] hover:underline">
-              View Full Activity Log <ChevronRight size={14} />
-            </button>
           </section>
         </div>
 
@@ -5139,8 +5137,9 @@ export default function Home() {
     office: "BDRRMC Administrator",
     barangay: "Malinao",
     city: "Ormoc City",
-    memberSince: "May 12, 2025 08:15 AM",
-    lastLogin: "May 27, 2025 10:42 AM",
+    memberSince: "",
+    lastLogin: "",
+    updatedAt: "",
   };
 
   const defaultPreferences = {
@@ -5197,6 +5196,9 @@ export default function Home() {
         fullName: account.displayName?.trim() || authUser.displayName?.trim() || "BDRRMC Admin",
         email: authUser.email || account.email || "",
         phone: account.phone || "",
+        memberSince: account.createdAt || authUser.metadata?.creationTime || "",
+        lastLogin: authUser.metadata?.lastSignInTime || "",
+        updatedAt: account.updatedAt || "",
       }));
     }, (error) => {
       console.error("Unable to read Firebase profile data:", error);
@@ -5205,6 +5207,8 @@ export default function Home() {
         fullName: authUser.displayName?.trim() || "BDRRMC Admin",
         email: authUser.email || "",
         phone: "",
+        memberSince: authUser.metadata?.creationTime || "",
+        lastLogin: authUser.metadata?.lastSignInTime || "",
       }));
     });
 
