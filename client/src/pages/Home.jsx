@@ -640,7 +640,7 @@ function MonitoringSensorCard({ sensor }) {
 }
 
 
-function DashboardOverview({ setPage, sensorData, activeAlertCount = 0, liveAlerts = [], incidentReports = [] }) {
+function DashboardOverview({ setPage, sensorData, hasPairedDevice = false, activeAlertCount = 0, liveAlerts = [], incidentReports = [] }) {
   const alertLevel = activeAlertCount > 0 ? "WARNING" : "NORMAL";
   const onlineSensorCount = sensorData.filter((sensor) => sensor.state !== "OFFLINE").length;
   const recentAlertRows = liveAlerts.slice(0, 3).map((alert) => [
@@ -701,8 +701,8 @@ function DashboardOverview({ setPage, sensorData, activeAlertCount = 0, liveAler
           }
           tone={onlineSensorCount === sensorData.length ? "green" : "neutral"}
           label="Sensor Status"
-          value={`${onlineSensorCount} / ${sensorData.length}`}
-          sub={onlineSensorCount === sensorData.length ? "All sensors online" : `${sensorData.length - onlineSensorCount} sensor${sensorData.length - onlineSensorCount === 1 ? "" : "s"} offline`}
+          value={hasPairedDevice ? `${onlineSensorCount} / ${sensorData.length}` : "Not paired"}
+          sub={!hasPairedDevice ? "Pair an ESP32 device to view readings" : onlineSensorCount === sensorData.length ? "All sensors online" : `${sensorData.length - onlineSensorCount} sensor${sensorData.length - onlineSensorCount === 1 ? "" : "s"} offline`}
           action="View Sensors"
           onAction={() => setPage("sensors")}
         />
@@ -733,11 +733,7 @@ function DashboardOverview({ setPage, sensorData, activeAlertCount = 0, liveAler
             </p>
           </div>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
-          {sensorData.map((sensor) => (
-            <SensorCard key={sensor.name} sensor={sensor} />
-          ))}
-        </div>
+        {hasPairedDevice ? <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">{sensorData.map((sensor) => <SensorCard key={sensor.name} sensor={sensor} />)}</div> : <div className="rounded-xl border border-dashed border-[#b9d8c5] bg-[#f6fbf7] p-6 text-center text-sm text-[#526057]">No sensor device is paired to this account yet. Pair an ESP32 device from Sensor Monitoring to view live readings.</div>}
       </section>
 
       <div className="grid gap-5 md:grid-cols-2">
@@ -1211,7 +1207,7 @@ function DeviceManagement({ monitoringSensorData = [], onSelectDevice, currentUs
     (currentUser?.email && device.pairedByEmail === currentUser.email)
   );
   const load = useCallback(() => {
-    if (!firebaseDatabase) return;
+    if (!firebaseDatabase) return undefined;
     return onValue(dbRef(firebaseDatabase, "monitoringDevices"), (snapshot) => {
       const nextDevices = snapshot.val() ?? {};
       devicesRef.current = nextDevices;
@@ -1220,7 +1216,7 @@ function DeviceManagement({ monitoringSensorData = [], onSelectDevice, currentUs
   }, []);
   useEffect(() => load(), [load]);
   useEffect(() => {
-    if (!firebaseDatabase) return;
+    if (!firebaseDatabase) return undefined;
     return onValue(dbRef(firebaseDatabase, "deviceAnnouncements"), async (snapshot) => {
       const announcements = snapshot.val() ?? {};
       for (const [deviceId, announcement] of Object.entries(announcements)) {
@@ -1385,7 +1381,7 @@ function SensorRegistration({ monitoringSensorData = [] }) {
   );
 }
 
-function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUser }) {
+function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUser, hasPairedDevice = false }) {
   const [selectedDevice, setSelectedDevice] = useState(null);
   const [sensorConfig, setSensorConfig] = useState({ soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 301, rainTrigger: 601, rainEvacuation: 801, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800, sensitivity: "medium" });
   useEffect(() => {
@@ -1408,19 +1404,20 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
     ])
   );
   const storedEnvironmentalEvents = buildEnvironmentalEvents(sensorHistory);
-  const environmentalEvents = storedEnvironmentalEvents.length > 0 ? storedEnvironmentalEvents : buildFallbackEnvironmentalEvents();
+  const environmentalEvents = !hasPairedDevice ? [] : storedEnvironmentalEvents.length > 0 ? storedEnvironmentalEvents : buildFallbackEnvironmentalEvents();
 
   return (
     <div className="space-y-6">
       <DeviceManagement currentUser={currentUser} monitoringSensorData={monitoringSensorData} onSelectDevice={(device) => { setSelectedDevice(device); window.setTimeout(() => document.getElementById("grouped-device-readings")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); }} />
+      {!hasPairedDevice && <div className="rounded-xl border border-dashed border-[#b9d8c5] bg-[#f6fbf7] p-6 text-center text-sm text-[#526057]">No sensor device is paired to this account yet. Pair an ESP32 device above using its QR code to enable sensor readings.</div>}
       <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
-        {selectedDevice && <div id="grouped-device-readings" className="dashboard-card col-span-full flex flex-wrap items-center justify-between gap-3 border-[#b9d8c5] bg-[#f6fbf7] p-4"><div><div className="text-[0.68rem] font-bold uppercase tracking-[0.08em] text-[#087442]">Selected ESP32 sensor group</div><div className="mt-1 font-mono text-sm font-extrabold text-[#27352f]">{selectedDevice.deviceId}</div><div className="mt-1 text-xs text-[#64748b]">The four readings and history below belong to this device.</div></div><button type="button" onClick={() => setSelectedDevice(null)} className="rounded-lg p-2 text-[#64748b] hover:bg-white" aria-label="Clear selected device"><X size={18} /></button></div>}
+        {selectedDevice && hasPairedDevice && <div id="grouped-device-readings" className="dashboard-card col-span-full flex flex-wrap items-center justify-between gap-3 border-[#b9d8c5] bg-[#f6fbf7] p-4"><div><div className="text-[0.68rem] font-bold uppercase tracking-[0.08em] text-[#087442]">Selected ESP32 sensor group</div><div className="mt-1 font-mono text-sm font-extrabold text-[#27352f]">{selectedDevice.deviceId}</div><div className="mt-1 text-xs text-[#64748b]">The four readings and history below belong to this device.</div></div><button type="button" onClick={() => setSelectedDevice(null)} className="rounded-lg p-2 text-[#64748b] hover:bg-white" aria-label="Clear selected device"><X size={18} /></button></div>}
         {monitoringSensorData.map((sensor) => (
           <MonitoringSensorCard key={sensor.name} sensor={sensor} />
         ))}
       </div>
 
-      <section className="dashboard-card p-5 sm:p-6">
+      {hasPairedDevice && <section className="dashboard-card p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#edf0ed] pb-4">
           <div>
             <h2 className="dashboard-section-title">
@@ -1450,7 +1447,7 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
             Charts show sensor readings for the selected period.
           </span>
         </div>
-      </section>
+      </section>}
 
       <div className="grid gap-6 lg:grid-cols-[1.6fr_1fr]">
         <section className="environment-history dashboard-card p-4 sm:p-6">
@@ -5224,6 +5221,7 @@ export default function Home() {
   });
   const [currentDateTime, setCurrentDateTime] = useState(() => new Date());
   const [liveSensors, setLiveSensors] = useState({});
+  const [hasPairedDevice, setHasPairedDevice] = useState(false);
   const [liveNotificationCount, setLiveNotificationCount] = useState(0);
   const [sensorHistory, setSensorHistory] = useState({ soil: [], rain: [], tilt: [], vibration: [] });
   const [dashboardIncidentReports, setDashboardIncidentReports] = useState([]);
@@ -5248,6 +5246,18 @@ export default function Home() {
   const lastAlertRef = useRef(getStoredLastSensorAlert());
   const sensorAlertActiveRef = useRef(Boolean(getStoredLastSensorAlert()));
   const previousIncidentIdsRef = useRef(new Set());
+
+  useEffect(() => {
+    if (!firebaseDatabase || !authUser?.uid) {
+      setHasPairedDevice(false);
+      return undefined;
+    }
+
+    return onValue(dbRef(firebaseDatabase, "monitoringDevices"), (snapshot) => {
+      const devices = snapshot.val() ?? {};
+      setHasPairedDevice(Object.values(devices).some((device) => device?.pairingStatus === "paired" && device?.pairedByUid === authUser.uid));
+    }, () => setHasPairedDevice(false));
+  }, [authUser]);
 
   const unreadNotifications = notifications.filter((notification) => !notification.read).length;
 
@@ -5326,7 +5336,7 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (!firebaseDatabase) return;
+    if (!firebaseDatabase || !authUser) return undefined;
 
     const sensorRef = dbRef(firebaseDatabase, "sensors");
     const unsubscribe = onValue(sensorRef, (snapshot) => {
@@ -5443,10 +5453,10 @@ export default function Home() {
     });
 
     return () => unsubscribe();
-  }, [addNotification]);
+  }, [addNotification, authUser]);
 
   useEffect(() => {
-    if (!firebaseDatabase) return;
+    if (!firebaseDatabase || !authUser) return undefined;
 
     const historyRef = dbRef(firebaseDatabase, "sensorHistory");
     const unsubscribe = onValue(historyRef, (snapshot) => {
@@ -5457,10 +5467,10 @@ export default function Home() {
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [authUser]);
 
   useEffect(() => {
-    if (!firebaseDatabase) return;
+    if (!firebaseDatabase || !authUser) return undefined;
 
     const usersRef = dbRef(firebaseDatabase, "users");
     const usersUnsubscribe = onValue(usersRef, (snapshot) => {
@@ -5471,7 +5481,7 @@ export default function Home() {
     });
 
     return () => usersUnsubscribe();
-  }, []);
+  }, [authUser]);
 
   useEffect(() => {
     if (!firebaseDatabase) return;
@@ -5510,15 +5520,17 @@ export default function Home() {
     });
 
     return () => unsubscribe();
-  }, [addNotification, userMap]);
+  }, [addNotification, userMap, authUser]);
 
   if (!authReady && page !== "reset-password") return <div className="grid min-h-screen place-items-center bg-white text-sm font-semibold text-[#006b37]">Loading secure session…</div>;
   if (page === "reset-password") return <ResetPasswordAction onBackToLogin={() => { window.history.replaceState({}, "", "/"); setPage("login"); }} />;
   if (page === "login") return <Login onEnter={() => { localStorage.removeItem("slopesense-explicit-logout"); setPage("dashboard"); }} onForgotPassword={() => setPage("forgot-password")} />;
   if (page === "forgot-password") return <ForgotPassword onBack={() => setPage("login")} />;
   const [title, subtitle] = pageMeta[page];
-  const sensorData = buildSensorData(liveSensors);
-  const monitoringSensorData = buildMonitoringSensorData(liveSensors);
+  const displayedLiveSensors = hasPairedDevice ? liveSensors : {};
+  const displayedSensorHistory = hasPairedDevice ? sensorHistory : {};
+  const sensorData = buildSensorData(displayedLiveSensors);
+  const monitoringSensorData = buildMonitoringSensorData(displayedLiveSensors);
   const shouldShowAlertBadge = unreadNotifications > 0;
   const barangayLabel = profile.barangay
     ? /^barangay\b/i.test(profile.barangay.trim())
@@ -5722,8 +5734,9 @@ export default function Home() {
                   <DashboardOverview
                     setPage={setPage}
                     sensorData={sensorData}
-                    activeAlertCount={liveNotificationCount}
-                    liveAlerts={buildLiveAlertsFromSensors(liveSensors)}
+                    hasPairedDevice={hasPairedDevice}
+                    activeAlertCount={hasPairedDevice ? liveNotificationCount : 0}
+                    liveAlerts={buildLiveAlertsFromSensors(displayedLiveSensors)}
                     incidentReports={dashboardIncidentReports}
                   />
                 )}
@@ -5731,7 +5744,8 @@ export default function Home() {
                   <SensorsPage
                     currentUser={authUser}
                     monitoringSensorData={monitoringSensorData}
-                    sensorHistory={sensorHistory}
+                    sensorHistory={displayedSensorHistory}
+                    hasPairedDevice={hasPairedDevice}
                   />
                 )}
                 {page === "alerts" && (
