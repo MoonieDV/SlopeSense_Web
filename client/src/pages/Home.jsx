@@ -172,8 +172,10 @@ const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds)
   const vibration = liveSensors.vibration ?? {};
   const soilMoisture = Number(soil.moisturePercent ?? 33);
   const rainADC = Number(rain.rawValue ?? 0);
-  const soilState = getThresholdState(soilMoisture, thresholds.soilAdvisory, thresholds.soilWarning, thresholds.soilEvacuation);
-  const rainState = rainADC >= thresholds.rainEvacuation ? "DANGER" : rainADC >= thresholds.rainTrigger ? "WARNING" : rainADC >= thresholds.rainAdvisory ? "CAUTION" : "NORMAL";
+  const soilDanger = Math.min(100, thresholds.soilWarning + 10);
+  const soilState = getThresholdState(soilMoisture, Math.max(0, thresholds.soilWarning - 30), thresholds.soilWarning, soilDanger);
+  const rainHeavy = Math.min(1023, thresholds.rainTrigger + 200);
+  const rainState = rainADC >= rainHeavy ? "DANGER" : rainADC >= thresholds.rainTrigger ? "WARNING" : "NORMAL";
   const soilWarning = soilState !== "NORMAL";
   const rainWarning = rainState !== "NORMAL";
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "level", "value", "status"]);
@@ -238,8 +240,10 @@ const buildMonitoringSensorData = (liveSensors = {}, thresholds = defaultSensorT
   const vibration = liveSensors.vibration ?? {};
   const soilMoisture = Number(soil.moisturePercent ?? 33);
   const rainADC = Number(rain.rawValue ?? 0);
-  const soilState = getThresholdState(soilMoisture, thresholds.soilAdvisory, thresholds.soilWarning, thresholds.soilEvacuation);
-  const rainState = rainADC >= thresholds.rainEvacuation ? "DANGER" : rainADC >= thresholds.rainTrigger ? "WARNING" : rainADC >= thresholds.rainAdvisory ? "CAUTION" : "NORMAL";
+  const soilDanger = Math.min(100, thresholds.soilWarning + 10);
+  const soilState = getThresholdState(soilMoisture, Math.max(0, thresholds.soilWarning - 30), thresholds.soilWarning, soilDanger);
+  const rainHeavy = Math.min(1023, thresholds.rainTrigger + 200);
+  const rainState = rainADC >= rainHeavy ? "DANGER" : rainADC >= thresholds.rainTrigger ? "WARNING" : "NORMAL";
   const soilWarning = soilState !== "NORMAL";
   const rainWarning = rainState !== "NORMAL";
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "level", "value", "status"]);
@@ -523,6 +527,10 @@ function SensorCard({ sensor }) {
               ? "bg-[#f1f5f9] text-[#475569] ring-1 ring-inset ring-[#cbd5e1]"
               : sensor.state === "WARNING"
               ? "bg-[#f8f5e9] text-[#554d35] ring-1 ring-inset ring-[#ded5b5]"
+              : sensor.state === "DANGER"
+              ? "bg-[#fff1f2] text-[#b42318] ring-1 ring-inset ring-[#f3b4b9]"
+              : sensor.state === "CAUTION"
+              ? "bg-[#fff8e6] text-[#a16207] ring-1 ring-inset ring-[#f3d48a]"
               : "bg-[#eaf7ee] text-[#15803d]"
           }`}
         >
@@ -636,6 +644,10 @@ function MonitoringSensorCard({ sensor }) {
               ? "bg-[#f1f5f9] text-[#475569] ring-1 ring-inset ring-[#cbd5e1]"
               : sensor.state === "WARNING"
               ? "bg-[#f8f5e9] text-[#554d35] ring-1 ring-inset ring-[#ded5b5]"
+              : sensor.state === "DANGER"
+              ? "bg-[#fff1f2] text-[#b42318] ring-1 ring-inset ring-[#f3b4b9]"
+              : sensor.state === "CAUTION"
+              ? "bg-[#fff8e6] text-[#a16207] ring-1 ring-inset ring-[#f3d48a]"
               : "bg-[#eaf7ee] text-[#15803d]"
           }`}
         >
@@ -1418,11 +1430,12 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
   const [sensorConfig, setSensorConfig] = useState({ soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 301, rainTrigger: 601, rainEvacuation: 801, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800, sensitivity: "medium" });
   useEffect(() => {
     if (!firebaseDatabase) return undefined;
-    return onValue(dbRef(firebaseDatabase, "sensorConfig"), (snapshot) => {
+    const configPath = selectedDeviceId ? `sensorConfig/${selectedDeviceId}` : "sensorConfig";
+    return onValue(dbRef(firebaseDatabase, configPath), (snapshot) => {
       const value = snapshot.val() ?? {};
       setSensorConfig({ soilAdvisory: Number(value.soil?.advisory ?? 60), soilWarning: Number(value.soil?.warning ?? 75), soilEvacuation: Number(value.soil?.evacuation ?? 90), rainAdvisory: Number(value.rain?.advisory ?? 301), rainTrigger: Number(value.rain?.warning ?? value.rain?.trigger ?? 601), rainEvacuation: Number(value.rain?.evacuation ?? 801), tiltAdvisory: Number(value.tilt?.advisory ?? 2), tiltWarning: Number(value.tilt?.warning ?? 5), tiltEvacuation: Number(value.tilt?.evacuation ?? 10), vibrationAdvisory: Number(value.vibration?.advisory ?? 300), vibrationWarning: Number(value.vibration?.warning ?? 600), vibrationEvacuation: Number(value.vibration?.evacuation ?? 800), sensitivity: value.sensitivity ?? "medium" });
     });
-  }, []);
+  }, [selectedDeviceId]);
   const [activeTimeRange, setActiveTimeRange] = useState("24H");
   const rangeMilliseconds = { "1H": 60 * 60 * 1000, "6H": 6 * 60 * 60 * 1000, "24H": 24 * 60 * 60 * 1000, "7D": 7 * 24 * 60 * 60 * 1000 };
   const cutoff = Date.now() - rangeMilliseconds[activeTimeRange];
@@ -1654,14 +1667,22 @@ function buildLiveAlertsFromSensors(liveSensors = {}) {
   return alerts;
 }
 
-function SensorSettingsModal({ open, onClose }) {
-  const defaults = { soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 301, rainTrigger: 601, rainWarning: 601, rainEvacuation: 801, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800, sensitivity: "medium", multiSensorCount: 2 };
+const sensitivityPresets = {
+  low: { soilAdvisory: 55, soilWarning: 85, soilEvacuation: 95, rainAdvisory: 501, rainTrigger: 801, rainWarning: 801, rainEvacuation: 1023, tiltAdvisory: 5, tiltWarning: 10, tiltEvacuation: 15, vibrationAdvisory: 600, vibrationWarning: 800, vibrationEvacuation: 1000 },
+  medium: { soilAdvisory: 45, soilWarning: 75, soilEvacuation: 85, rainAdvisory: 301, rainTrigger: 601, rainWarning: 601, rainEvacuation: 801, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800 },
+  high: { soilAdvisory: 30, soilWarning: 60, soilEvacuation: 70, rainAdvisory: 101, rainTrigger: 301, rainWarning: 301, rainEvacuation: 601, tiltAdvisory: 1, tiltWarning: 2, tiltEvacuation: 5, vibrationAdvisory: 100, vibrationWarning: 300, vibrationEvacuation: 600 },
+};
+
+function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDeviceId = "" }) {
+  const defaults = { soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 301, rainTrigger: 601, rainWarning: 601, rainEvacuation: 801, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800, sensitivity: "medium", soilSampleCount: 8, soilStabilitySeconds: 3, rainSampleCount: 4, rainStabilitySeconds: 2, tiltStabilitySeconds: 2, vibrationStabilitySeconds: 1, multiSensorCount: 2 };
   const [settings, setSettings] = useState(defaults);
+  const [settingsDeviceId, setSettingsDeviceId] = useState(selectedDeviceId || pairedDevices[0]?.deviceId || "");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open || !firebaseDatabase) return undefined;
-    return onValue(dbRef(firebaseDatabase, "sensorConfig"), (snapshot) => {
+    const configPath = settingsDeviceId ? `sensorConfig/${settingsDeviceId}` : "sensorConfig";
+    return onValue(dbRef(firebaseDatabase, configPath), (snapshot) => {
       const value = snapshot.val() ?? {};
       setSettings({
         soilAdvisory: Number(value.soil?.advisory ?? defaults.soilAdvisory),
@@ -1678,13 +1699,16 @@ function SensorSettingsModal({ open, onClose }) {
         vibrationWarning: Number(value.vibration?.warning ?? defaults.vibrationWarning),
         vibrationEvacuation: Number(value.vibration?.evacuation ?? defaults.vibrationEvacuation),
         sensitivity: value.sensitivity ?? defaults.sensitivity,
+        soilSampleCount: Number(value.response?.soilSampleCount ?? defaults.soilSampleCount),
+        soilStabilitySeconds: Number(value.response?.soilStabilitySeconds ?? defaults.soilStabilitySeconds),
+        rainSampleCount: Number(value.response?.rainSampleCount ?? defaults.rainSampleCount), rainStabilitySeconds: Number(value.response?.rainStabilitySeconds ?? defaults.rainStabilitySeconds), tiltStabilitySeconds: Number(value.response?.tiltStabilitySeconds ?? defaults.tiltStabilitySeconds), vibrationStabilitySeconds: Number(value.response?.vibrationStabilitySeconds ?? defaults.vibrationStabilitySeconds),
         multiSensorCount: Number(value.multiSensorCount ?? defaults.multiSensorCount),
       });
     });
-  }, [open]);
+  }, [open, settingsDeviceId]);
 
   const saveSettings = async () => {
-    const numericValues = ["soilAdvisory", "soilWarning", "soilEvacuation", "rainAdvisory", "rainTrigger", "rainWarning", "rainEvacuation", "tiltAdvisory", "tiltWarning", "tiltEvacuation", "vibrationAdvisory", "vibrationWarning", "vibrationEvacuation", "multiSensorCount"].map((key) => Number(settings[key]));
+    const numericValues = ["soilAdvisory", "soilWarning", "soilEvacuation", "rainAdvisory", "rainTrigger", "rainWarning", "rainEvacuation", "tiltAdvisory", "tiltWarning", "tiltEvacuation", "vibrationAdvisory", "vibrationWarning", "vibrationEvacuation", "soilSampleCount", "soilStabilitySeconds", "rainSampleCount", "rainStabilitySeconds", "tiltStabilitySeconds", "vibrationStabilitySeconds", "multiSensorCount"].map((key) => Number(settings[key]));
     if (numericValues.some((value) => !Number.isFinite(value))) {
       toast.error("Unable to save sensor settings", { description: "Enter a valid number for every threshold." });
       return;
@@ -1693,12 +1717,13 @@ function SensorSettingsModal({ open, onClose }) {
     const rainTrigger = Math.max(0, Math.min(1023, Number(settings.rainTrigger)));
     setSaving(true);
     try {
-      await set(dbRef(firebaseDatabase, "sensorConfig"), {
+      await set(dbRef(firebaseDatabase, settingsDeviceId ? `sensorConfig/${settingsDeviceId}` : "sensorConfig"), {
         soil: { advisory: Number(settings.soilAdvisory), warning: soilWarning, evacuation: Number(settings.soilEvacuation) },
         rain: { advisory: Number(settings.rainAdvisory), trigger: rainTrigger, warning: Number(settings.rainWarning), evacuation: Number(settings.rainEvacuation) },
         tilt: { advisory: Number(settings.tiltAdvisory), warning: Number(settings.tiltWarning), evacuation: Number(settings.tiltEvacuation) },
         vibration: { advisory: Number(settings.vibrationAdvisory), warning: Number(settings.vibrationWarning), evacuation: Number(settings.vibrationEvacuation) },
         sensitivity: settings.sensitivity,
+        response: { soilSampleCount: Math.max(1, Math.min(32, Number(settings.soilSampleCount))), soilStabilitySeconds: Math.max(0, Math.min(30, Number(settings.soilStabilitySeconds))), rainSampleCount: Math.max(1, Math.min(32, Number(settings.rainSampleCount))), rainStabilitySeconds: Math.max(0, Math.min(30, Number(settings.rainStabilitySeconds))), tiltStabilitySeconds: Math.max(0, Math.min(30, Number(settings.tiltStabilitySeconds))), vibrationStabilitySeconds: Math.max(0, Math.min(30, Number(settings.vibrationStabilitySeconds))) },
         multiSensorCount: Number(settings.multiSensorCount),
         updatedAt: Date.now(),
         updatedBy: firebaseAuth?.currentUser?.uid ?? "dashboard",
@@ -1728,6 +1753,11 @@ function SensorSettingsModal({ open, onClose }) {
         </div>
 
         <div className="mt-4 space-y-4 text-xs">
+          <label className="block text-xs font-bold text-[#475569]">Choose deployment<select value={settingsDeviceId} onChange={(event) => setSettingsDeviceId(event.target.value)} className="mt-1.5 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2.5 text-xs font-semibold text-[#1f2937] outline-none focus:border-[#006b37]"><option value="">All devices (legacy)</option>{pairedDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{`${device.assignedLocation || "Unnamed deployment"} (${device.deviceId})`}</option>)}</select><span className="mt-1 block text-[10px] font-medium text-[#64748b]">These settings will apply only to the selected ESP32.</span></label>
+          <label className="block rounded-xl border border-[#dfe7e1] bg-[#f8fbf9] p-4 text-xs font-bold text-[#475569]">How quickly should it react?<select value={settings.sensitivity} onChange={(event) => setSettings((current) => ({ ...current, sensitivity: event.target.value, ...sensitivityPresets[event.target.value] }))} className="mt-2 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2.5 text-xs font-semibold text-[#1f2937] outline-none focus:border-[#006b37]"><option value="low">Slow — ignores small changes</option><option value="medium">Normal — recommended</option><option value="high">Fast — notices small changes</option></select><span className="mt-2 block text-[10px] font-medium leading-4 text-[#64748b]">Choose Fast only when you want small changes to be noticed quickly.</span></label>
+          <div className="space-y-3">
+            {[['Soil Moisture','Measures how wet the soil is. The ESP32 averages readings, then waits before changing the dashboard value.','soilSampleCount','soilStabilitySeconds'],['Rainfall','Measures the rain sensor value. Averaging reduces short electrical spikes.','rainSampleCount','rainStabilitySeconds'],['Tilt','Measures slope movement. The warning must remain active before it is shown.','tiltStabilitySeconds',null],['Vibration','Measures ground vibration. A short event must last before it is shown.','vibrationStabilitySeconds',null]].map(([name, help, sampleKey, delayKey]) => <div key={name} className="rounded-xl border border-[#e5ebe7] bg-white p-3"><div className="text-xs font-extrabold text-[#27352f]">{name}</div><div className="mt-1 text-[10px] leading-4 text-[#64748b]">{help}</div><div className="mt-2 grid grid-cols-2 gap-2">{delayKey ? <label className="text-[10px] font-bold text-[#475569]">Readings to average<input type="number" min="1" max="32" value={settings[sampleKey]} onChange={(event) => setSettings((current) => ({ ...current, [sampleKey]: event.target.value }))} className="mt-1 w-full rounded-lg border border-[#dfe7e1] px-2 py-2 text-xs font-semibold outline-none focus:border-[#006b37]" /></label> : <span />}{<label className="text-[10px] font-bold text-[#475569]">Wait time (seconds)<input type="number" min="0" max="30" value={settings[delayKey || sampleKey]} onChange={(event) => setSettings((current) => ({ ...current, [delayKey || sampleKey]: event.target.value }))} className="mt-1 w-full rounded-lg border border-[#dfe7e1] px-2 py-2 text-xs font-semibold outline-none focus:border-[#006b37]" /></label>}</div><div className="mt-2 text-[10px] font-medium text-[#64748b]">Output: a steadier dashboard reading and a clearer status label.</div></div>)}
+          </div>
           <div className="grid grid-cols-3 gap-2">
             {[['soilAdvisory','Soil advisory (%)'],['soilWarning','Soil warning (%)'],['soilEvacuation','Soil evacuation (%)'],['rainAdvisory','Rain advisory (ADC)'],['rainWarning','Rain warning (ADC)'],['rainEvacuation','Rain evacuation (ADC)'],['tiltAdvisory','Tilt advisory (°)'],['tiltWarning','Tilt warning (°)'],['tiltEvacuation','Tilt evacuation (°)'],['vibrationAdvisory','Vibration advisory (raw)'],['vibrationWarning','Vibration warning (raw)'],['vibrationEvacuation','Vibration evacuation (raw)']].map(([key, label]) => <label key={key} className="text-[10px] font-bold text-[#475569]">{label}<input aria-label={label} type="number" min="0" max={key.startsWith('soil') ? 100 : key.startsWith('tilt') ? 90 : 1023} value={settings[key]} onChange={(event) => setSettings((current) => ({ ...current, [key]: event.target.value }))} className="mt-1 w-full rounded-lg border border-[#dfe7e1] px-2 py-2 text-xs font-semibold text-[#1f2937] outline-none focus:border-[#006b37]" /></label>)}
           </div>
@@ -5299,7 +5329,8 @@ export default function Home() {
 
   useEffect(() => {
     if (!firebaseDatabase) return undefined;
-    return onValue(dbRef(firebaseDatabase, "sensorConfig"), (snapshot) => {
+    const configPath = selectedDeviceId ? `sensorConfig/${selectedDeviceId}` : "sensorConfig";
+    return onValue(dbRef(firebaseDatabase, configPath), (snapshot) => {
       const value = snapshot.val() ?? {};
       setSensorThresholds({
         soilAdvisory: Number(value.soil?.advisory ?? defaultSensorThresholds.soilAdvisory), soilWarning: Number(value.soil?.warning ?? defaultSensorThresholds.soilWarning), soilEvacuation: Number(value.soil?.evacuation ?? defaultSensorThresholds.soilEvacuation),
@@ -5308,7 +5339,7 @@ export default function Home() {
         vibrationAdvisory: Number(value.vibration?.advisory ?? defaultSensorThresholds.vibrationAdvisory), vibrationWarning: Number(value.vibration?.warning ?? defaultSensorThresholds.vibrationWarning), vibrationEvacuation: Number(value.vibration?.evacuation ?? defaultSensorThresholds.vibrationEvacuation),
       });
     });
-  }, []);
+  }, [selectedDeviceId]);
 
   const unreadNotifications = notifications.filter((notification) => !notification.read).length;
 
@@ -5850,7 +5881,7 @@ export default function Home() {
           </main>
         </div>
       </div>
-      <SensorSettingsModal open={alertSettingsOpen} onClose={() => setAlertSettingsOpen(false)} />
+      <SensorSettingsModal open={alertSettingsOpen} onClose={() => setAlertSettingsOpen(false)} pairedDevices={pairedDevices} selectedDeviceId={selectedDeviceId} />
       {logoutConfirmOpen && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-[#143a28]/35 px-4" role="presentation">
           <div
