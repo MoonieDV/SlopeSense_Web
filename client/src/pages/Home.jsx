@@ -1741,7 +1741,7 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm animate-in fade-in">
-      <div className="w-full max-w-md rounded-2xl border border-[#dfe7e1] bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="sensor-settings-title">
+      <div className="max-h-[calc(100vh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-[#dfe7e1] bg-white p-4 shadow-2xl sm:p-6" role="dialog" aria-modal="true" aria-labelledby="sensor-settings-title">
         <div className="flex items-center justify-between border-b border-[#edf0ed] pb-3.5">
           <div className="flex items-center gap-2.5">
             <Settings size={20} className="text-[#006b37]" />
@@ -5520,7 +5520,9 @@ export default function Home() {
           } catch {
             // Ignore storage failures for guest/local-only state.
           }
-          addNotification("Sensor notification", message, "warning", "alerts");
+          const activeDevice = pairedDevices.find((device) => device.deviceId === selectedDeviceId);
+          const deviceDetails = `${activeDevice?.assignedLocation || "Deployment location unavailable"} (${selectedDeviceId || "Device ID unavailable"})`;
+          addNotification("Sensor notification", `${message} • Device: ${deviceDetails}`, "warning", "alerts");
         }
       } else if (sensorAlertActiveRef.current) {
         sensorAlertActiveRef.current = false;
@@ -5541,7 +5543,7 @@ export default function Home() {
     });
 
     return () => unsubscribe();
-  }, [addNotification, authUser, selectedDeviceId]);
+  }, [addNotification, authUser, selectedDeviceId, pairedDevices]);
 
   useEffect(() => {
     if (!firebaseDatabase || !authUser) return undefined;
