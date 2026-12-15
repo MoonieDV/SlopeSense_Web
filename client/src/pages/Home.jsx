@@ -640,7 +640,7 @@ function MonitoringSensorCard({ sensor }) {
 }
 
 
-function DashboardOverview({ setPage, sensorData, hasPairedDevice = false, activeAlertCount = 0, liveAlerts = [], incidentReports = [] }) {
+function DashboardOverview({ setPage, sensorData, hasPairedDevice = false, activeAlertCount = 0, liveAlerts = [], incidentReports = [], pairedDevices = [], selectedDeviceId = "", onSelectDevice }) {
   const alertLevel = activeAlertCount > 0 ? "WARNING" : "NORMAL";
   const onlineSensorCount = sensorData.filter((sensor) => sensor.state !== "OFFLINE").length;
   const recentAlertRows = liveAlerts.slice(0, 3).map((alert) => [
@@ -722,7 +722,8 @@ function DashboardOverview({ setPage, sensorData, hasPairedDevice = false, activ
       </div>
 
       <section>
-        <div className="mb-4 flex items-center gap-2.5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
           <SectionPulseIcon className="w-6 h-6 shrink-0 text-[#0e7b42]" />
           <div>
             <h2 className="dashboard-section-title">
@@ -731,6 +732,7 @@ function DashboardOverview({ setPage, sensorData, hasPairedDevice = false, activ
             <p className="mt-0.5 text-[0.7rem] text-[#718078]">
               Real-time readings from slope monitoring sensors
             </p>
+          </div>
           </div>
         </div>
         {hasPairedDevice ? <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">{sensorData.map((sensor) => <SensorCard key={sensor.name} sensor={sensor} />)}</div> : <div className="rounded-xl border border-dashed border-[#b9d8c5] bg-[#f6fbf7] p-6 text-center text-sm text-[#526057]">No sensor device is paired to this account yet. Pair an ESP32 device from Sensor Monitoring to view live readings.</div>}
@@ -1266,13 +1268,14 @@ function DeviceManagement({ monitoringSensorData = [], onSelectDevice, currentUs
   const handleQrFile = async (event) => { const file = event.target.files?.[0]; if (!file) return; try { const bitmap = await createImageBitmap(file); const value = scanCanvas(bitmap); bitmap.close(); if (!value) throw new Error("No QR code was found in that image."); readQrValue(value); } catch (error) { setScanError(error.message); } };
   const pair = async (event) => { event.preventDefault(); setBusy(true); try { const deviceId = token.split(":")[0].trim().toUpperCase(); if (!/^SLOPE-[A-Z0-9-]{4,40}$/.test(deviceId)) throw new Error("Enter the actual ESP32 Device ID, for example SLOPE-1234ABCD."); const snapshot = await get(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`)); const device = snapshot.val(); if (!device) throw new Error(`Device ${deviceId} was not found in Firebase. Wait for the ESP32 announcement, then scan again.`); if (device.pairingStatus === "paired") throw new Error("This device is already paired and registered."); const scannedToken = token.includes(":") ? token.slice(token.indexOf(":") + 1).trim() : ""; if (scannedToken && device.pairingToken && scannedToken !== device.pairingToken) throw new Error("This QR token does not match the current pairing token."); await update(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`), { pairingStatus: "paired", pairingToken: null, tokenExpiresAt: null, pairingQrPayload: device.pairingQrPayload || `${deviceId}:${device.pairingToken || scannedToken}`, assignedLocation: location.trim(), pairedAt: Date.now(), pairedByUid: firebaseAuth?.currentUser?.uid || null, pairedByEmail: firebaseAuth?.currentUser?.email || null }); setPairing(false); setToken(""); setLocation(""); stopCamera(); toast.success("Device paired to this admin account"); } catch (error) { toast.error(error.message); } finally { setBusy(false); } };
   const unpair = async (deviceId) => { if (!window.confirm("Unpair this device? Historical readings will be preserved.")) return; try { await update(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`), { pairingStatus: "unpaired", assignedLocation: null, unpairedAt: Date.now() }); } catch (error) { toast.error(error.message); } };
+  const removeQr = async (device) => { if (!window.confirm(`Remove the pairing QR for ${device.assignedLocation || device.deviceId}? The monitoring device will be preserved.`)) return; try { await update(dbRef(firebaseDatabase, `monitoringDevices/${device.deviceId}`), { pairingQrPayload: null, pairingToken: null, tokenExpiresAt: null, qrRemovedAt: Date.now() }); toast.success("Pairing QR removed"); } catch (error) { toast.error(error.message || "Unable to remove the pairing QR."); } };
   const unlink = async (deviceId) => { if (!window.confirm("Unlink this device from the current admin account? Historical readings will be preserved.")) return; try { const pairingToken = crypto.randomUUID().replaceAll("-", ""); await update(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`), { pairingStatus: "unpaired", pairingToken, pairingQrPayload: `${deviceId}:${pairingToken}`, tokenExpiresAt: Date.now() + 86400000, assignedLocation: null, pairedByUid: null, pairedByEmail: null, unlinkedAt: Date.now() }); toast.success("Device unlinked and ready to pair again"); } catch (error) { toast.error(error.message); } };
   const qrUrl = (device) => `https://quickchart.io/qr?size=800&margin=2&text=${encodeURIComponent(device.pairingQrPayload || `${device.deviceId}:${device.pairingToken || ""}`)}`;
   const downloadQr = async (device) => { try { const response = await fetch(qrUrl(device)); if (!response.ok) throw new Error("Unable to download the QR code."); const blob = await response.blob(); const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = `${device.deviceId}-pairing-qr.png`; document.body.appendChild(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(link.href), 1000); } catch (error) { toast.error(error.message || "Unable to download the QR code."); } };
   const printQr = (device) => { const printWindow = window.open("", "_blank", "noopener,noreferrer,width=700,height=800"); if (!printWindow) return toast.error("Allow pop-ups to preview the QR code."); const imageUrl = qrUrl(device); printWindow.document.write(`<html><head><title>${device.deviceId} Pairing QR</title><style>body{font-family:Arial,sans-serif;text-align:center;padding:32px;color:#27352f}main{max-width:560px;margin:0 auto}img{display:block;width:420px;max-width:90vw;margin:24px auto}h1{font-size:22px}p{font-family:monospace;color:#52635a}.actions{display:flex;justify-content:center;gap:12px;margin-top:24px}button{border:0;border-radius:8px;background:#087442;color:#fff;cursor:pointer;font-weight:700;padding:12px 20px}button.secondary{background:#e8f2eb;color:#087442}@media print{.actions{display:none}body{padding:0}}</style></head><body><main><h1>SlopeSense ESP32 Pairing</h1><p>${device.deviceId}</p><img src="${imageUrl}" alt="Pairing QR code for ${device.deviceId}" /><div class="actions"><button onclick="window.print()">Print QR</button><button class="secondary" onclick="window.close()">Close Preview</button></div></main></body></html>`); printWindow.document.close(); };
   return <section className="dashboard-card p-5 sm:p-6">
     <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#edf0ed] pb-4"><div><h2 className="dashboard-section-title">ESP32 Monitoring Devices</h2><p className="mt-1 text-xs text-[#64748b]">One device groups the four environmental sensors and one deployment location.</p></div><div className="flex gap-2"><button type="button" onClick={() => setPairing(true)} className="rounded-lg border border-[#087442] px-3 py-2 text-xs font-bold text-[#087442]">Pair New Device</button></div></div>
-    {visibleDevices.filter((device) => device.pairingQrPayload).length > 0 && <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{visibleDevices.filter((device) => device.pairingQrPayload).map((device) => <div key={`qr-${device.deviceId}`} className="rounded-xl border border-[#b9d8c5] bg-[#f6fbf7] p-4"><div className="text-xs font-bold text-[#087442]">{device.pairingStatus === "paired" ? "Paired ESP32 device" : "New unpaired ESP32 detected"}</div><div className="mt-1 font-mono text-sm font-extrabold text-[#27352f]">{device.deviceId}</div><button type="button" onClick={() => { setSelectedDevice(device); onSelectDevice?.(device); }} className="mt-3 block w-full rounded-lg bg-white p-3 transition hover:ring-2 hover:ring-[#087442]/30"><img className={`mx-auto aspect-square w-full max-w-[240px] ${device.pairingStatus === "paired" ? "opacity-50 grayscale" : ""}`} alt={`Pairing QR code for ${device.deviceId}`} src={qrUrl(device)} /><span className="mt-2 block text-[10px] font-bold text-[#087442]">View grouped sensor readings below</span></button><p className="mt-2 text-center text-[10px] text-[#64748b]">{device.pairingStatus === "paired" ? "QR inactive after pairing" : `Token expires ${new Date(device.tokenExpiresAt).toLocaleString()}`}</p><div className="mt-3 grid grid-cols-2 gap-2"><button type="button" onClick={() => downloadQr(device)} className="rounded-lg border border-[#b9d8c5] bg-white px-3 py-2 text-xs font-bold text-[#087442]">Download QR</button><button type="button" onClick={() => printQr(device)} className="rounded-lg bg-[#087442] px-3 py-2 text-xs font-bold text-white">Print QR</button></div>{device.pairingStatus === "paired" && <button type="button" onClick={() => unpair(device.deviceId)} className="mt-3 w-full text-center text-xs font-bold text-[#b42318] underline underline-offset-2">Unpair device</button>}</div>)}</div>}
+    {visibleDevices.filter((device) => device.pairingQrPayload).length > 0 && <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{visibleDevices.filter((device) => device.pairingQrPayload).map((device) => <div key={`qr-${device.deviceId}`} className="rounded-xl border border-[#b9d8c5] bg-[#f6fbf7] p-4"><div className="text-xs font-bold text-[#087442]">{device.assignedLocation || (device.pairingStatus === "paired" ? "Assigned deployment" : "New deployment detected")}</div><div className="mt-1 font-mono text-sm font-extrabold text-[#27352f]">{device.deviceId}</div><button type="button" onClick={() => { setSelectedDevice(device); onSelectDevice?.(device); }} className="mt-3 block w-full rounded-lg bg-white p-3 transition hover:ring-2 hover:ring-[#087442]/30"><img className={`mx-auto aspect-square w-full max-w-[240px] ${device.pairingStatus === "paired" ? "opacity-50 grayscale" : ""}`} alt={`Pairing QR code for ${device.assignedLocation || device.deviceId}`} src={qrUrl(device)} /><span className="mt-2 block text-[10px] font-bold text-[#087442]">View deployment readings</span></button><p className="mt-2 text-center text-[10px] text-[#64748b]">{device.pairingStatus === "paired" ? "QR inactive after pairing" : `Token expires ${new Date(device.tokenExpiresAt).toLocaleString()}`}</p><div className="mt-3 grid grid-cols-2 gap-2"><button type="button" onClick={() => downloadQr(device)} className="rounded-lg border border-[#b9d8c5] bg-white px-3 py-2 text-xs font-bold text-[#087442]">Download QR</button><button type="button" onClick={() => printQr(device)} className="rounded-lg bg-[#087442] px-3 py-2 text-xs font-bold text-white">Print QR</button></div><button type="button" onClick={() => removeQr(device)} className="mt-2 w-full rounded-lg border border-[#f1c4bd] bg-white px-3 py-2 text-xs font-bold text-[#b42318] transition hover:bg-[#fff4f2]">Remove QR</button>{device.pairingStatus === "paired" && <button type="button" onClick={() => unpair(device.deviceId)} className="mt-3 w-full text-center text-xs font-bold text-[#b42318] underline underline-offset-2">Unpair device</button>}</div>)}</div>}
     {pairing && <><button type="button" onClick={() => { stopCamera(); setPairing(false); }} className="fixed inset-0 z-40 bg-slate-950/40 backdrop-blur-[2px]" /><div className="fixed inset-x-3 top-1/2 z-50 max-h-[92vh] -translate-y-1/2 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:left-1/2 sm:w-full sm:max-w-2xl sm:-translate-x-1/2 sm:p-6"><div className="flex items-start justify-between"><div><h3 className="text-lg font-extrabold text-[#111827]">Pair New Device</h3><p className="mt-1 text-xs text-[#64748b]">Use the camera, upload a QR image, or enter the Device ID below.</p></div><button type="button" onClick={() => { stopCamera(); setPairing(false); }} className="rounded-lg p-1 hover:bg-slate-100"><X size={18} /></button></div><div className="mt-5 grid gap-4 md:grid-cols-2"><div className="rounded-xl border border-[#dfe7e1] bg-[#f8fbf9] p-4"><div className="flex items-center justify-between"><div><h4 className="text-sm font-extrabold text-[#27352f]">Scan with camera</h4><p className="mt-1 text-[11px] text-[#64748b]">Point the camera at the device QR code.</p></div><button type="button" onClick={() => { stopCamera(); setPairMode("camera"); setTimeout(startCamera, 0); }} className="rounded-lg bg-[#087442] px-3 py-2 text-[11px] font-bold text-white">Start camera</button></div><div className="mt-3 overflow-hidden rounded-xl bg-slate-950"><video ref={videoRef} className="aspect-video w-full object-cover" muted playsInline /></div></div><div className="rounded-xl border border-[#dfe7e1] bg-[#f8fbf9] p-4"><h4 className="text-sm font-extrabold text-[#27352f]">Upload QR image</h4><p className="mt-1 text-[11px] text-[#64748b]">Choose a saved QR code image from your device.</p><label className="mt-4 flex cursor-pointer items-center justify-center rounded-lg border border-dashed border-[#087442] bg-white px-3 py-4 text-center text-xs font-bold text-[#087442] hover:bg-[#f0faf3]">Choose QR image<input type="file" accept="image/*" className="hidden" onChange={handleQrFile} /></label></div></div>{scanError && <p className="mt-3 rounded-lg bg-[#fff4f2] p-3 text-xs text-[#b42318]">{scanError}</p>}<form onSubmit={pair} className="mt-4 rounded-xl border border-[#dfe7e1] p-4"><h4 className="text-sm font-extrabold text-[#27352f]">Enter device details</h4><div className="mt-3 grid gap-3 sm:grid-cols-2"><input required value={token} onChange={(e) => setToken(e.target.value)} placeholder="SLOPE-XXXXXXXXXXXX or ID:TOKEN" className="w-full rounded-lg border border-[#dfe7e1] px-3 py-3 text-xs outline-none focus:border-[#087442]" /><input required value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Barangay / deployment location" className="w-full rounded-lg border border-[#dfe7e1] px-3 py-3 text-xs outline-none focus:border-[#087442]" /></div><button disabled={busy} className="mt-4 w-full rounded-lg bg-[#087442] px-4 py-3 text-xs font-bold text-white disabled:opacity-50">{busy ? "Pairing..." : "Assign and Pair Device"}</button></form></div></>}
   </section>;
 }
@@ -1381,7 +1384,7 @@ function SensorRegistration({ monitoringSensorData = [] }) {
   );
 }
 
-function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUser, hasPairedDevice = false }) {
+function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUser, hasPairedDevice = false, selectedDeviceId = "", onSelectDeviceId }) {
   const [selectedDevice, setSelectedDevice] = useState(null);
   const [sensorConfig, setSensorConfig] = useState({ soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 301, rainTrigger: 601, rainEvacuation: 801, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800, sensitivity: "medium" });
   useEffect(() => {
@@ -1408,7 +1411,7 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
 
   return (
     <div className="space-y-6">
-      <DeviceManagement currentUser={currentUser} monitoringSensorData={monitoringSensorData} onSelectDevice={(device) => { setSelectedDevice(device); window.setTimeout(() => document.getElementById("grouped-device-readings")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); }} />
+      <DeviceManagement currentUser={currentUser} monitoringSensorData={monitoringSensorData} onSelectDevice={(device) => { setSelectedDevice(device); onSelectDeviceId?.(device?.deviceId || ""); window.setTimeout(() => document.getElementById("grouped-device-readings")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); }} />
       {!hasPairedDevice && <div className="rounded-xl border border-dashed border-[#b9d8c5] bg-[#f6fbf7] p-6 text-center text-sm text-[#526057]">No sensor device is paired to this account yet. Pair an ESP32 device above using its QR code to enable sensor readings.</div>}
       <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
         {selectedDevice && hasPairedDevice && <div id="grouped-device-readings" className="dashboard-card col-span-full flex flex-wrap items-center justify-between gap-3 border-[#b9d8c5] bg-[#f6fbf7] p-4"><div><div className="text-[0.68rem] font-bold uppercase tracking-[0.08em] text-[#087442]">Selected ESP32 sensor group</div><div className="mt-1 font-mono text-sm font-extrabold text-[#27352f]">{selectedDevice.deviceId}</div><div className="mt-1 text-xs text-[#64748b]">The four readings and history below belong to this device.</div></div><button type="button" onClick={() => setSelectedDevice(null)} className="rounded-lg p-2 text-[#64748b] hover:bg-white" aria-label="Clear selected device"><X size={18} /></button></div>}
@@ -5222,6 +5225,8 @@ export default function Home() {
   const [currentDateTime, setCurrentDateTime] = useState(() => new Date());
   const [liveSensors, setLiveSensors] = useState({});
   const [hasPairedDevice, setHasPairedDevice] = useState(false);
+  const [pairedDevices, setPairedDevices] = useState([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState("");
   const [liveNotificationCount, setLiveNotificationCount] = useState(0);
   const [sensorHistory, setSensorHistory] = useState({ soil: [], rain: [], tilt: [], vibration: [] });
   const [dashboardIncidentReports, setDashboardIncidentReports] = useState([]);
@@ -5255,8 +5260,11 @@ export default function Home() {
 
     return onValue(dbRef(firebaseDatabase, "monitoringDevices"), (snapshot) => {
       const devices = snapshot.val() ?? {};
-      setHasPairedDevice(Object.values(devices).some((device) => device?.pairingStatus === "paired" && device?.pairedByUid === authUser.uid));
-    }, () => setHasPairedDevice(false));
+      const nextPairedDevices = Object.values(devices).filter((device) => device?.pairingStatus === "paired" && (device?.pairedByUid === authUser.uid || device?.pairedByEmail === authUser.email));
+      setPairedDevices(nextPairedDevices);
+      setHasPairedDevice(nextPairedDevices.length > 0);
+      setSelectedDeviceId((previous) => nextPairedDevices.some((device) => device.deviceId === previous) ? previous : (nextPairedDevices[0]?.deviceId || ""));
+    }, () => { setPairedDevices([]); setHasPairedDevice(false); });
   }, [authUser]);
 
   const unreadNotifications = notifications.filter((notification) => !notification.read).length;
@@ -5342,14 +5350,16 @@ export default function Home() {
     const unsubscribe = onValue(sensorRef, (snapshot) => {
       const data = snapshot.val() ?? {};
       const findLatestSensor = (preferredIds, sensorTypes) => {
-        for (const id of preferredIds) {
-          if (data[id]?.latest) return data[id].latest;
-        }
-
-        const matchingDevice = Object.values(data).find((device) =>
-          sensorTypes.includes(String(device?.latest?.sensorType ?? "").toLowerCase())
-        );
-        return matchingDevice?.latest ?? {};
+        if (!selectedDeviceId) return {};
+        const selectedRoot = data[selectedDeviceId];
+        const selectedLatest = selectedRoot?.latest;
+        if (selectedLatest && (sensorTypes.length === 0 || sensorTypes.includes(String(selectedLatest.sensorType ?? "").toLowerCase()))) return selectedLatest;
+        const matchingDevice = Object.entries(data).find(([id, device]) => {
+          const latest = device?.latest ?? {};
+          if (id !== selectedDeviceId && String(device?.deviceId ?? "") !== selectedDeviceId && String(latest.deviceId ?? "") !== selectedDeviceId) return false;
+          return sensorTypes.includes(String(latest.sensorType ?? "").toLowerCase());
+        });
+        return matchingDevice?.[1]?.latest ?? {};
       };
       const soil = findLatestSensor(["soilSensor"], ["soilmoisture", "soil"]);
       const rain = findLatestSensor(["rainSensor", "slope-01"], ["rain"]);
@@ -5453,7 +5463,7 @@ export default function Home() {
     });
 
     return () => unsubscribe();
-  }, [addNotification, authUser]);
+  }, [addNotification, authUser, selectedDeviceId]);
 
   useEffect(() => {
     if (!firebaseDatabase || !authUser) return undefined;
@@ -5711,6 +5721,14 @@ export default function Home() {
                     <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#111827]">{title}</h1>
                     <p className="mt-1 text-xs text-[#64748b]">{subtitle}</p>
                   </div>
+                  {page === "dashboard" && pairedDevices.length > 0 && (
+                    <label className="group flex min-w-[235px] flex-col gap-1 rounded-xl border border-[#cfe3d5] bg-white px-3 py-2 shadow-sm transition focus-within:border-[#087442] focus-within:ring-2 focus-within:ring-[#087442]/10">
+                      <span className="text-[0.62rem] font-extrabold uppercase tracking-[0.08em] text-[#64748b]">Current deployment</span>
+                      <select aria-label="Current deployment" value={selectedDeviceId} onChange={(event) => setSelectedDeviceId(event.target.value)} className="w-full cursor-pointer appearance-none bg-transparent pr-5 text-xs font-extrabold text-[#087442] outline-none">
+                        {pairedDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{`${device.assignedLocation || device.name || "Unassigned deployment"} (${device.deviceId})`}</option>)}
+                      </select>
+                    </label>
+                  )}
                   {page === "sensors" && (
                     <button
                       onClick={() => setAlertSettingsOpen(true)}
@@ -5738,6 +5756,9 @@ export default function Home() {
                     activeAlertCount={hasPairedDevice ? liveNotificationCount : 0}
                     liveAlerts={buildLiveAlertsFromSensors(displayedLiveSensors)}
                     incidentReports={dashboardIncidentReports}
+                    pairedDevices={pairedDevices}
+                    selectedDeviceId={selectedDeviceId}
+                    onSelectDevice={setSelectedDeviceId}
                   />
                 )}
                 {page === "sensors" && (
@@ -5746,6 +5767,8 @@ export default function Home() {
                     monitoringSensorData={monitoringSensorData}
                     sensorHistory={displayedSensorHistory}
                     hasPairedDevice={hasPairedDevice}
+                    selectedDeviceId={selectedDeviceId}
+                    onSelectDeviceId={setSelectedDeviceId}
                   />
                 )}
                 {page === "alerts" && (
