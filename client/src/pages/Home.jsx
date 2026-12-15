@@ -161,17 +161,25 @@ const isSensorOffline = (sensor = {}) => {
   return !Number.isFinite(lastSeenAt) || lastSeenAt <= 0 || Date.now() - lastSeenAt > SENSOR_HEARTBEAT_TIMEOUT_MS;
 };
 
-const buildSensorData = (liveSensors = {}) => {
+const defaultSensorThresholds = { soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 301, rainTrigger: 601, rainEvacuation: 801, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800 };
+
+const getThresholdState = (value, advisory, warning, evacuation) => value >= evacuation ? "DANGER" : value >= warning ? "WARNING" : value >= advisory ? "CAUTION" : "NORMAL";
+
+const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds) => {
   const soil = liveSensors.soil ?? {};
   const rain = liveSensors.rain ?? {};
   const tilt = liveSensors.tilt ?? {};
   const vibration = liveSensors.vibration ?? {};
   const soilMoisture = Number(soil.moisturePercent ?? 33);
   const rainADC = Number(rain.rawValue ?? 0);
-  const soilWarning = soilMoisture >= 70;
-  const rainWarning = Number(rainADC) > 0 || String(rain.level ?? "").toLowerCase() !== "dry";
+  const soilState = getThresholdState(soilMoisture, thresholds.soilAdvisory, thresholds.soilWarning, thresholds.soilEvacuation);
+  const rainState = rainADC >= thresholds.rainEvacuation ? "DANGER" : rainADC >= thresholds.rainTrigger ? "WARNING" : rainADC >= thresholds.rainAdvisory ? "CAUTION" : "NORMAL";
+  const soilWarning = soilState !== "NORMAL";
+  const rainWarning = rainState !== "NORMAL";
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "level", "value", "status"]);
   const vibrationDetected = getDetectionState(vibration, ["vibrationDetected", "detected", "level", "value", "status"]);
+  const tiltState = tiltDetected ? getThresholdState(Number(tilt.tiltChange ?? 0), thresholds.tiltAdvisory, thresholds.tiltWarning, thresholds.tiltEvacuation) : "NORMAL";
+  const vibrationState = vibrationDetected ? getThresholdState(Number(vibration.vibrationValue ?? vibration.rawValue ?? thresholds.vibrationWarning), thresholds.vibrationAdvisory, thresholds.vibrationWarning, thresholds.vibrationEvacuation) : "NORMAL";
   const soilOffline = isSensorOffline(soil);
   const rainOffline = isSensorOffline(rain);
   const tiltOffline = isSensorOffline(tilt);
@@ -184,7 +192,7 @@ const buildSensorData = (liveSensors = {}) => {
       code: "Capacitive sensor",
       value: soilOffline ? "—" : `${soilMoisture}%`,
       detail: soilOffline ? "Reading unavailable" : soilWarning ? "High moisture level" : "Current moisture level",
-      state: soilOffline ? "OFFLINE" : soilWarning ? "WARNING" : "NORMAL",
+      state: soilOffline ? "OFFLINE" : soilState,
       tone: soilOffline ? "neutral" : "green",
       trend: soilOffline ? "No data" : soilWarning ? "Increasing" : "Stable",
       icon: Droplet,
@@ -196,7 +204,7 @@ const buildSensorData = (liveSensors = {}) => {
       value: rainOffline ? "—" : rainWarning ? "Rain detected" : "No rain",
       reading: rainOffline ? "--" : `${rainADC}`,
       detail: rainOffline ? "Reading unavailable" : "Raw sensor reading (ADC)",
-      state: rainOffline ? "OFFLINE" : rainWarning ? "WARNING" : "NORMAL",
+      state: rainOffline ? "OFFLINE" : rainState,
       tone: rainOffline ? "neutral" : "green",
       icon: CloudRain,
     },
@@ -206,7 +214,7 @@ const buildSensorData = (liveSensors = {}) => {
       code: "",
       value: tiltOffline ? "—" : tiltDetected ? "Tilt detected" : "Stable",
       detail: tiltOffline ? "Reading unavailable" : tiltDetected ? "Movement requires attention" : "No tilt detected",
-      state: tiltOffline ? "OFFLINE" : tiltDetected ? "WARNING" : "NORMAL",
+      state: tiltOffline ? "OFFLINE" : tiltState,
       tone: tiltOffline ? "neutral" : "green",
       icon: TriangleAlert,
     },
@@ -216,24 +224,28 @@ const buildSensorData = (liveSensors = {}) => {
       code: "",
       value: vibrationOffline ? "—" : vibrationDetected ? "Vibration detected" : "No vibration",
       detail: vibrationOffline ? "Reading unavailable" : vibrationDetected ? "Movement requires attention" : "No vibration detected",
-      state: vibrationOffline ? "OFFLINE" : vibrationDetected ? "WARNING" : "NORMAL",
+      state: vibrationOffline ? "OFFLINE" : vibrationState,
       tone: vibrationOffline ? "neutral" : "green",
       icon: Activity,
     },
   ];
 };
 
-const buildMonitoringSensorData = (liveSensors = {}) => {
+const buildMonitoringSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds) => {
   const soil = liveSensors.soil ?? {};
   const rain = liveSensors.rain ?? {};
   const tilt = liveSensors.tilt ?? {};
   const vibration = liveSensors.vibration ?? {};
   const soilMoisture = Number(soil.moisturePercent ?? 33);
   const rainADC = Number(rain.rawValue ?? 0);
-  const soilWarning = soilMoisture >= 70;
-  const rainWarning = Number(rainADC) > 0 || String(rain.level ?? "").toLowerCase() !== "dry";
+  const soilState = getThresholdState(soilMoisture, thresholds.soilAdvisory, thresholds.soilWarning, thresholds.soilEvacuation);
+  const rainState = rainADC >= thresholds.rainEvacuation ? "DANGER" : rainADC >= thresholds.rainTrigger ? "WARNING" : rainADC >= thresholds.rainAdvisory ? "CAUTION" : "NORMAL";
+  const soilWarning = soilState !== "NORMAL";
+  const rainWarning = rainState !== "NORMAL";
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "level", "value", "status"]);
   const vibrationDetected = getDetectionState(vibration, ["vibrationDetected", "detected", "level", "value", "status"]);
+  const tiltState = tiltDetected ? getThresholdState(Number(tilt.tiltChange ?? 0), thresholds.tiltAdvisory, thresholds.tiltWarning, thresholds.tiltEvacuation) : "NORMAL";
+  const vibrationState = vibrationDetected ? getThresholdState(Number(vibration.vibrationValue ?? vibration.rawValue ?? thresholds.vibrationWarning), thresholds.vibrationAdvisory, thresholds.vibrationWarning, thresholds.vibrationEvacuation) : "NORMAL";
   const soilOffline = isSensorOffline(soil);
   const rainOffline = isSensorOffline(rain);
   const tiltOffline = isSensorOffline(tilt);
@@ -246,7 +258,7 @@ const buildMonitoringSensorData = (liveSensors = {}) => {
       code: "Moisture reading",
       value: soilOffline ? "—" : `${soilMoisture}%`,
       detail: soilOffline ? "Reading unavailable" : soilWarning ? "High moisture level" : "Current moisture level",
-      state: soilOffline ? "OFFLINE" : soilWarning ? "WARNING" : "NORMAL",
+      state: soilOffline ? "OFFLINE" : soilState,
       tone: soilOffline ? "neutral" : "green",
       updated: soilOffline ? "Unavailable" : new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }),
     },
@@ -256,7 +268,7 @@ const buildMonitoringSensorData = (liveSensors = {}) => {
       code: "Raw ADC reading",
       value: rainOffline ? "—" : rainWarning ? `${rainADC}` : "0",
       detail: rainOffline ? "Reading unavailable" : rainWarning ? "Rain detected (ADC)" : "Dry / no rain",
-      state: rainOffline ? "OFFLINE" : rainWarning ? "WARNING" : "NORMAL",
+      state: rainOffline ? "OFFLINE" : rainState,
       tone: rainOffline ? "neutral" : "green",
       updated: rainOffline ? "Unavailable" : new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }),
     },
@@ -266,7 +278,7 @@ const buildMonitoringSensorData = (liveSensors = {}) => {
       code: "Movement detection",
       value: tiltOffline ? "—" : tiltDetected ? "Tilt detected" : "Stable",
       detail: tiltOffline ? "Reading unavailable" : tiltDetected ? "Movement requires attention" : "No tilt detected",
-      state: tiltOffline ? "OFFLINE" : tiltDetected ? "WARNING" : "NORMAL",
+      state: tiltOffline ? "OFFLINE" : tiltState,
       tone: tiltOffline ? "neutral" : "green",
       updated: tiltOffline ? "Unavailable" : new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }),
     },
@@ -276,7 +288,7 @@ const buildMonitoringSensorData = (liveSensors = {}) => {
       code: "Movement detection",
       value: vibrationOffline ? "—" : vibrationDetected ? "Vibration detected" : "No vibration",
       detail: vibrationOffline ? "Reading unavailable" : vibrationDetected ? "Movement requires attention" : "No vibration detected",
-      state: vibrationOffline ? "OFFLINE" : vibrationDetected ? "WARNING" : "NORMAL",
+      state: vibrationOffline ? "OFFLINE" : vibrationState,
       tone: vibrationOffline ? "neutral" : "green",
       updated: vibrationOffline ? "Unavailable" : new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }),
     },
@@ -1023,6 +1035,17 @@ const historyTypeAliases = {
 const getHistoryTimestamp = (record = {}) => {
   const value = Number(record.timestamp ?? record.createdAt ?? record.recordedAt ?? record.time ?? 0);
   return value > 0 && value < 1e12 ? value * 1000 : value;
+};
+
+const getReportTimestamp = (item = {}) => {
+  const raw = item.timestamp ?? item.createdAt ?? item.reportedAt ?? item.submittedAt;
+  if (typeof raw === "string" && Number.isNaN(Number(raw))) {
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  const numeric = Number(raw ?? 0);
+  if (!Number.isFinite(numeric) || numeric <= 0) return 0;
+  return numeric < 1e12 ? numeric * 1000 : numeric;
 };
 
 const getHistoryValue = (type, record = {}) => {
@@ -2463,7 +2486,7 @@ function LegacyIncidentReportsPage({ highlightedReportId, setHighlightedReportId
     const unsubscribe = onValue(reportsRef, (snapshot) => {
       const value = snapshot.val() ?? {};
       const reportEntries = Object.entries(value).map(([id, item]) => {
-        const timestamp = Number(item?.timestamp ?? Date.now());
+        const timestamp = getReportTimestamp(item);
         const createdAt = new Date(timestamp);
         const reporterName = userMap[item?.residentId] || item?.residentId || "Resident";
 
@@ -2756,7 +2779,7 @@ function IncidentReportsPage({ highlightedReportId, setHighlightedReportId }) {
     return onValue(dbRef(firebaseDatabase, "incidentReports"), (snapshot) => {
       const value = snapshot.val() ?? {};
       setReports(Object.entries(value).map(([firebaseId, item]) => {
-        const timestamp = Number(item?.timestamp || 0);
+        const timestamp = getReportTimestamp(item);
         const createdAt = timestamp ? new Date(timestamp) : null;
         return {
           firebaseId,
@@ -5233,6 +5256,7 @@ export default function Home() {
   const [hasPairedDevice, setHasPairedDevice] = useState(false);
   const [pairedDevices, setPairedDevices] = useState([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState("");
+  const [sensorThresholds, setSensorThresholds] = useState(defaultSensorThresholds);
   const [liveNotificationCount, setLiveNotificationCount] = useState(0);
   const [sensorHistory, setSensorHistory] = useState({ soil: [], rain: [], tilt: [], vibration: [] });
   const [dashboardIncidentReports, setDashboardIncidentReports] = useState([]);
@@ -5273,9 +5297,22 @@ export default function Home() {
     }, () => { setPairedDevices([]); setHasPairedDevice(false); });
   }, [authUser]);
 
+  useEffect(() => {
+    if (!firebaseDatabase) return undefined;
+    return onValue(dbRef(firebaseDatabase, "sensorConfig"), (snapshot) => {
+      const value = snapshot.val() ?? {};
+      setSensorThresholds({
+        soilAdvisory: Number(value.soil?.advisory ?? defaultSensorThresholds.soilAdvisory), soilWarning: Number(value.soil?.warning ?? defaultSensorThresholds.soilWarning), soilEvacuation: Number(value.soil?.evacuation ?? defaultSensorThresholds.soilEvacuation),
+        rainAdvisory: Number(value.rain?.advisory ?? defaultSensorThresholds.rainAdvisory), rainTrigger: Number(value.rain?.trigger ?? value.rain?.warning ?? defaultSensorThresholds.rainTrigger), rainEvacuation: Number(value.rain?.evacuation ?? defaultSensorThresholds.rainEvacuation),
+        tiltAdvisory: Number(value.tilt?.advisory ?? defaultSensorThresholds.tiltAdvisory), tiltWarning: Number(value.tilt?.warning ?? defaultSensorThresholds.tiltWarning), tiltEvacuation: Number(value.tilt?.evacuation ?? defaultSensorThresholds.tiltEvacuation),
+        vibrationAdvisory: Number(value.vibration?.advisory ?? defaultSensorThresholds.vibrationAdvisory), vibrationWarning: Number(value.vibration?.warning ?? defaultSensorThresholds.vibrationWarning), vibrationEvacuation: Number(value.vibration?.evacuation ?? defaultSensorThresholds.vibrationEvacuation),
+      });
+    });
+  }, []);
+
   const unreadNotifications = notifications.filter((notification) => !notification.read).length;
 
-  const addNotification = useCallback((title, description, tone = "info", targetPage = "dashboard", reportId = null) => {
+  const addNotification = useCallback((title, description, tone = "info", targetPage = "dashboard", reportId = null, createdAt = new Date().toISOString()) => {
     const cleanTitle = richTextToPlainText(title);
     const cleanDescription = cleanNotificationDescription(description);
     const isDuplicate = notifications.some(
@@ -5297,7 +5334,7 @@ export default function Home() {
       tone,
       targetPage,
       reportId,
-      createdAt: new Date().toISOString(),
+      createdAt,
       read: false,
     };
 
@@ -5341,6 +5378,10 @@ export default function Home() {
   }, [preferences]);
 
   useEffect(() => {
+    if (notifications.length === 0) {
+      localStorage.removeItem("slopesense-app-notifications");
+      return;
+    }
     localStorage.setItem("slopesense-app-notifications", JSON.stringify(notifications));
   }, [notifications]);
 
@@ -5513,13 +5554,18 @@ export default function Home() {
           description: item?.description || "No description provided.",
           location: item?.location || "Location unavailable",
           status: item?.status || "Pending",
-          timestamp: Number(item?.timestamp ?? 0),
+          timestamp: getReportTimestamp(item),
         }))
         .sort((a, b) => b.timestamp - a.timestamp);
       setDashboardIncidentReports(dashboardReports);
+      const reportStatuses = Object.fromEntries(Object.entries(value).map(([id, item]) => [`#INC-${String(id).slice(0, 8).toUpperCase()}`, item?.status || "Pending"]));
+      setNotifications((previous) => previous.map((notification) => {
+        const status = notification.reportId ? reportStatuses[notification.reportId] : null;
+        return status === "Resolved" || status === "Dismissed" ? { ...notification, read: true } : notification;
+      }));
       const newReportIds = reportIds.filter((id) => !previousIncidentIdsRef.current.has(id));
 
-      if (newReportIds.length > 0) {
+      if (previousIncidentIdsRef.current.size > 0 && newReportIds.length > 0) {
         const title = newReportIds.length > 1 ? "New incident reports" : "New incident report";
 
         newReportIds.forEach((reportId) => {
@@ -5528,7 +5574,8 @@ export default function Home() {
           const location = item.location || "Unknown location";
           const reporterName = item.residentId ? (userMap[item.residentId] || "Resident") : "Resident";
           const compactDescription = `${type} • ${location} • Reported by ${reporterName}`;
-          addNotification(title, compactDescription, "success", "incidents", `#INC-${String(reportId).slice(0, 8).toUpperCase()}`);
+          const reportTimestamp = getReportTimestamp(item) || Date.now();
+          addNotification(title, compactDescription, "success", "incidents", `#INC-${String(reportId).slice(0, 8).toUpperCase()}`, new Date(reportTimestamp).toISOString());
         });
       }
 
@@ -5545,8 +5592,8 @@ export default function Home() {
   const [title, subtitle] = pageMeta[page];
   const displayedLiveSensors = hasPairedDevice ? liveSensors : {};
   const displayedSensorHistory = hasPairedDevice ? sensorHistory : {};
-  const sensorData = buildSensorData(displayedLiveSensors);
-  const monitoringSensorData = buildMonitoringSensorData(displayedLiveSensors);
+  const sensorData = buildSensorData(displayedLiveSensors, sensorThresholds);
+  const monitoringSensorData = buildMonitoringSensorData(displayedLiveSensors, sensorThresholds);
   const shouldShowAlertBadge = unreadNotifications > 0;
   const barangayLabel = profile.barangay
     ? /^barangay\b/i.test(profile.barangay.trim())
@@ -5633,7 +5680,7 @@ export default function Home() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setNotifications([])}
+                          onClick={() => { localStorage.removeItem("slopesense-app-notifications"); setNotifications([]); }}
                           className="inline-flex items-center gap-1 text-[11px] font-bold text-[#b42318]"
                         >
                           <Trash2 size={12} />
