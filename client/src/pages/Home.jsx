@@ -1223,9 +1223,15 @@ function DeviceManagement({ monitoringSensorData = [], onSelectDevice, currentUs
       const announcements = snapshot.val() ?? {};
       for (const [deviceId, announcement] of Object.entries(announcements)) {
         const existing = devicesRef.current[deviceId];
-        if (existing) continue;
+        if (existing?.pairingQrPayload) continue;
         const pairingToken = crypto.randomUUID().replaceAll("-", "");
-        await set(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`), { deviceId, name: "ESP32 Monitoring Device", pairingStatus: "unpaired", connectionStatus: "online", pairingToken, pairingQrPayload: `${deviceId}:${pairingToken}`, tokenExpiresAt: Date.now() + 86400000, createdAt: Date.now(), lastCommunicationAt: announcement.lastSeenAt, sensorTypes: ["rain", "soilMoisture", "tilt", "vibration"] });
+        if (existing) {
+          await update(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`), { pairingToken, pairingQrPayload: `${deviceId}:${pairingToken}`, tokenExpiresAt: Date.now() + 86400000, connectionStatus: "online", lastCommunicationAt: announcement.lastSeenAt, qrRemovedAt: null });
+          devicesRef.current[deviceId] = { ...existing, pairingToken, pairingQrPayload: `${deviceId}:${pairingToken}` };
+        } else {
+          await set(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`), { deviceId, name: "ESP32 Monitoring Device", pairingStatus: "unpaired", connectionStatus: "online", pairingToken, pairingQrPayload: `${deviceId}:${pairingToken}`, tokenExpiresAt: Date.now() + 86400000, createdAt: Date.now(), lastCommunicationAt: announcement.lastSeenAt, sensorTypes: ["rain", "soilMoisture", "tilt", "vibration"] });
+          devicesRef.current[deviceId] = { deviceId, pairingQrPayload: `${deviceId}:${pairingToken}` };
+        }
       }
     });
   }, []);
@@ -5352,7 +5358,7 @@ export default function Home() {
       const findLatestSensor = (preferredIds, sensorTypes) => {
         if (!selectedDeviceId) return {};
         const selectedRoot = data[selectedDeviceId];
-        const selectedLatest = selectedRoot?.latest;
+        const selectedLatest = selectedRoot?.latest ?? preferredIds.map((id) => selectedRoot?.[id]?.latest).find(Boolean);
         if (selectedLatest && (sensorTypes.length === 0 || sensorTypes.includes(String(selectedLatest.sensorType ?? "").toLowerCase()))) return selectedLatest;
         const matchingDevice = Object.entries(data).find(([id, device]) => {
           const latest = device?.latest ?? {};
