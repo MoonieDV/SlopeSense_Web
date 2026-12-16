@@ -164,6 +164,8 @@ const isSensorOffline = (sensor = {}) => {
 const defaultSensorThresholds = { soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 301, rainTrigger: 601, rainEvacuation: 801, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800 };
 
 const getThresholdState = (value, advisory, warning, evacuation) => value >= evacuation ? "DANGER" : value >= warning ? "WARNING" : value >= advisory ? "CAUTION" : "NORMAL";
+const getRainState = (value, thresholds) => getThresholdState(value, thresholds.rainAdvisory, thresholds.rainTrigger, thresholds.rainEvacuation);
+const getRainLabel = (state) => ({ NORMAL: "Dry", CAUTION: "Light rain", WARNING: "Moderate rain", DANGER: "Heavy rain" }[state] ?? "Dry");
 
 const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds) => {
   const soil = liveSensors.soil ?? {};
@@ -171,17 +173,18 @@ const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds)
   const tilt = liveSensors.tilt ?? {};
   const vibration = liveSensors.vibration ?? {};
   const soilMoisture = Number(soil.moisturePercent ?? 33);
-  const rainADC = Number(rain.rawValue ?? 0);
+  const rainADC = Number(rain.rawValue ?? rain.rainRawValue ?? rain.value ?? 0);
   const soilDanger = Math.min(100, thresholds.soilWarning + 10);
   const soilState = getThresholdState(soilMoisture, Math.max(0, thresholds.soilWarning - 30), thresholds.soilWarning, soilDanger);
-  const rainHeavy = Math.min(1023, thresholds.rainTrigger + 200);
-  const rainState = rainADC >= rainHeavy ? "DANGER" : rainADC >= thresholds.rainTrigger ? "WARNING" : "NORMAL";
+  const rainState = getRainState(rainADC, thresholds);
   const soilWarning = soilState !== "NORMAL";
   const rainWarning = rainState !== "NORMAL";
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "level", "value", "status"]);
   const vibrationDetected = getDetectionState(vibration, ["vibrationDetected", "detected", "level", "value", "status"]);
-  const tiltState = tiltDetected ? getThresholdState(Number(tilt.tiltChange ?? 0), thresholds.tiltAdvisory, thresholds.tiltWarning, thresholds.tiltEvacuation) : "NORMAL";
-  const vibrationState = vibrationDetected ? getThresholdState(Number(vibration.vibrationValue ?? vibration.rawValue ?? thresholds.vibrationWarning), thresholds.vibrationAdvisory, thresholds.vibrationWarning, thresholds.vibrationEvacuation) : "NORMAL";
+  // Tilt and vibration are event detectors: once movement is detected, the
+  // card should indicate caution rather than escalate the label to danger.
+  const tiltState = tiltDetected ? "CAUTION" : "NORMAL";
+  const vibrationState = vibrationDetected ? "CAUTION" : "NORMAL";
   const soilOffline = isSensorOffline(soil);
   const rainOffline = isSensorOffline(rain);
   const tiltOffline = isSensorOffline(tilt);
@@ -203,7 +206,7 @@ const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds)
       id: "rain",
       name: "Rain Sensor",
       code: "",
-      value: rainOffline ? "—" : rainWarning ? "Rain detected" : "No rain",
+      value: rainOffline ? "—" : getRainLabel(rainState),
       reading: rainOffline ? "--" : `${rainADC}`,
       detail: rainOffline ? "Reading unavailable" : "Raw sensor reading (ADC)",
       state: rainOffline ? "OFFLINE" : rainState,
@@ -239,17 +242,16 @@ const buildMonitoringSensorData = (liveSensors = {}, thresholds = defaultSensorT
   const tilt = liveSensors.tilt ?? {};
   const vibration = liveSensors.vibration ?? {};
   const soilMoisture = Number(soil.moisturePercent ?? 33);
-  const rainADC = Number(rain.rawValue ?? 0);
+  const rainADC = Number(rain.rawValue ?? rain.rainRawValue ?? rain.value ?? 0);
   const soilDanger = Math.min(100, thresholds.soilWarning + 10);
   const soilState = getThresholdState(soilMoisture, Math.max(0, thresholds.soilWarning - 30), thresholds.soilWarning, soilDanger);
-  const rainHeavy = Math.min(1023, thresholds.rainTrigger + 200);
-  const rainState = rainADC >= rainHeavy ? "DANGER" : rainADC >= thresholds.rainTrigger ? "WARNING" : "NORMAL";
+  const rainState = getRainState(rainADC, thresholds);
   const soilWarning = soilState !== "NORMAL";
   const rainWarning = rainState !== "NORMAL";
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "level", "value", "status"]);
   const vibrationDetected = getDetectionState(vibration, ["vibrationDetected", "detected", "level", "value", "status"]);
-  const tiltState = tiltDetected ? getThresholdState(Number(tilt.tiltChange ?? 0), thresholds.tiltAdvisory, thresholds.tiltWarning, thresholds.tiltEvacuation) : "NORMAL";
-  const vibrationState = vibrationDetected ? getThresholdState(Number(vibration.vibrationValue ?? vibration.rawValue ?? thresholds.vibrationWarning), thresholds.vibrationAdvisory, thresholds.vibrationWarning, thresholds.vibrationEvacuation) : "NORMAL";
+  const tiltState = tiltDetected ? "CAUTION" : "NORMAL";
+  const vibrationState = vibrationDetected ? "CAUTION" : "NORMAL";
   const soilOffline = isSensorOffline(soil);
   const rainOffline = isSensorOffline(rain);
   const tiltOffline = isSensorOffline(tilt);
@@ -270,8 +272,8 @@ const buildMonitoringSensorData = (liveSensors = {}, thresholds = defaultSensorT
       id: "rain",
       name: "Rain Sensor",
       code: "Raw ADC reading",
-      value: rainOffline ? "—" : rainWarning ? `${rainADC}` : "0",
-      detail: rainOffline ? "Reading unavailable" : rainWarning ? "Rain detected (ADC)" : "Dry / no rain",
+      value: rainOffline ? "—" : `${rainADC}`,
+      detail: rainOffline ? "Reading unavailable" : `${getRainLabel(rainState)} (ADC)`,
       state: rainOffline ? "OFFLINE" : rainState,
       tone: rainOffline ? "neutral" : "green",
       updated: rainOffline ? "Unavailable" : new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }),
@@ -305,7 +307,7 @@ const buildRecentReadings = (liveSensors = {}) => {
   const tilt = liveSensors.tilt ?? {};
   const vibration = liveSensors.vibration ?? {};
   const soilMoisture = Number(soil.moisturePercent ?? 0);
-  const rainADC = Number(rain.rawValue ?? 0);
+  const rainADC = Number(rain.rawValue ?? rain.rainRawValue ?? rain.value ?? 0);
   const rainWarning = Number(rainADC) > 0 || String(rain.level ?? "").toLowerCase() !== "dry";
   const soilWarning = soilMoisture >= 70;
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "value", "level", "status"]);
@@ -992,6 +994,7 @@ function LegacyReferenceChart({ type }) {
 
 function MonitoringThresholdGuide({ soilWarning = 70, rainTrigger = 601, sensitivity = "medium" }) {
   const soilDanger = Math.min(100, soilWarning + 10);
+  const rainAdvisory = Math.max(0, rainTrigger - 300);
   const rainHeavy = Math.min(1023, rainTrigger + 200);
   const movementThreshold = sensitivity === "high" ? "2° change" : sensitivity === "low" ? "10° change" : "5° change";
   const groups = [
@@ -1023,7 +1026,7 @@ function MonitoringThresholdGuide({ soilWarning = 70, rainTrigger = 601, sensiti
               {title}
             </div>
             <ul className="mt-2 space-y-1.5 text-xs leading-5 text-[#64748b]">
-              {(title === "Soil Moisture" ? [`Below ${Math.max(0, soilWarning - 30)}% - Normal`, `${Math.max(0, soilWarning - 30)}-${Math.max(0, soilWarning - 1)}% - Caution`, `${soilWarning}-${Math.max(soilWarning, soilDanger - 1)}% - Warning`, `${soilDanger}% or higher - Danger`] : title.startsWith("Rainfall") ? [`0-${Math.max(0, rainTrigger - 1)} - Dry`, `${rainTrigger}-${Math.max(rainTrigger, rainHeavy - 1)} - Moderate`, `${rainHeavy}-1023 - Heavy`] : ["Stable - No movement detected", `Detected - Warning indicator (${movementThreshold})`]).map((range) => (
+              {(title === "Soil Moisture" ? [`Below ${Math.max(0, soilWarning - 30)}% - Normal`, `${Math.max(0, soilWarning - 30)}-${Math.max(0, soilWarning - 1)}% - Caution`, `${soilWarning}-${Math.max(soilWarning, soilDanger - 1)}% - Warning`, `${soilDanger}% or higher - Danger`] : title.startsWith("Rainfall") ? [`0-${Math.max(0, rainAdvisory - 1)} - Dry / Normal`, `${rainAdvisory}-${Math.max(rainAdvisory, rainTrigger - 1)} - Light / Caution`, `${rainTrigger}-${Math.max(rainTrigger, rainHeavy - 1)} - Moderate / Warning`, `${rainHeavy}-1023 - Heavy / Danger`] : ["Stable - No movement detected", `Detected - Warning indicator (${movementThreshold})`]).map((range) => (
                 <li key={range} className="flex gap-2">
                   <span className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${range.includes("Danger") ? "bg-[#b91c1c]" : "bg-[#5f806d]"}`} />
                   <span>{range}</span>
@@ -5461,7 +5464,7 @@ export default function Home() {
           lastSeenAt: getSensorTimestamp(soil) ? undefined : Date.now(),
         },
         rain: Object.keys(rain).length === 0 ? {} : {
-          rawValue: Number(rain.rawValue ?? 0),
+          rawValue: Number(rain.rawValue ?? rain.rainRawValue ?? rain.value ?? 0),
           level: rain.level ?? "DRY",
           updatedAt: getSensorTimestamp(rain),
           receivedAt: getSensorTimestamp(rain),
