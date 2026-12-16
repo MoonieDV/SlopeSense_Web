@@ -1016,7 +1016,7 @@ function MonitoringThresholdGuide({ soilWarning = 70, rainTrigger = 601, sensiti
   ];
 
   return (
-    <section className="dashboard-card p-5 sm:p-6">
+    <section className="dashboard-card h-full p-5 sm:p-6">
       <h2 className="dashboard-section-title">Monitoring Threshold Guide</h2>
       <div className="mt-4 space-y-4">
         {groups.map(({ title, icon: Icon, ranges }) => (
@@ -1159,23 +1159,23 @@ function LiveReadingCard({ sensor }) {
   );
 }
 
-const soilClassification = (value) => value >= 80 ? "Danger" : value >= 60 ? "Warning" : value >= 40 ? "Caution" : "Normal";
-const rainClassification = (value) => value >= 801 ? "Heavy" : value >= 601 ? "Moderate" : value >= 301 ? "Light" : "Dry";
+const soilClassification = (value, thresholds = defaultSensorThresholds) => value >= thresholds.soilEvacuation ? "Danger" : value >= thresholds.soilWarning ? "Warning" : value >= thresholds.soilAdvisory ? "Caution" : "Normal";
+const rainClassification = (value, thresholds = defaultSensorThresholds) => value >= thresholds.rainEvacuation ? "Heavy" : value >= thresholds.rainTrigger ? "Moderate" : value >= thresholds.rainAdvisory ? "Light" : "Dry";
 
-const buildEnvironmentalEvents = (history = {}) => {
+const buildEnvironmentalEvents = (history = {}, thresholds = defaultSensorThresholds) => {
   const events = [];
   const addTransitions = (type, classify, label, reading) => {
     let previous = null;
     (history[type] ?? []).forEach((record) => {
-      const current = classify(getHistoryValue(type, record));
-      if (previous !== null && current !== previous) {
-        events.push({
-          timestamp: getHistoryTimestamp(record),
-          event: `${label} changed from ${previous} to ${current}`,
-          reading: reading(getHistoryValue(type, record), current),
-          status: current === "Danger" ? "DANGER" : current === "Normal" || current === "Dry" ? "NORMAL" : "WARNING",
-        });
-      }
+      const current = classify(getHistoryValue(type, record), thresholds);
+      const changed = previous !== null && current !== previous;
+      const status = ["Danger", "Heavy"].includes(current) ? "DANGER" : ["Warning", "Moderate"].includes(current) ? "WARNING" : ["Caution", "Light"].includes(current) ? "CAUTION" : "NORMAL";
+      events.push({
+        timestamp: getHistoryTimestamp(record),
+        event: changed ? `${label} changed from ${previous} to ${current}` : `${label} reading recorded`,
+        reading: reading(getHistoryValue(type, record), current),
+        status,
+      });
       previous = current;
     });
   };
@@ -1440,6 +1440,8 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
     });
   }, [selectedDeviceId]);
   const [activeTimeRange, setActiveTimeRange] = useState("24H");
+  const [environmentHistoryPage, setEnvironmentHistoryPage] = useState(1);
+  const environmentHistoryPageSize = 8;
   const rangeMilliseconds = { "1H": 60 * 60 * 1000, "6H": 6 * 60 * 60 * 1000, "24H": 24 * 60 * 60 * 1000, "7D": 7 * 24 * 60 * 60 * 1000 };
   const cutoff = Date.now() - rangeMilliseconds[activeTimeRange];
   const filteredHistory = Object.fromEntries(
@@ -1451,8 +1453,16 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
       filteredHistory[type].length > 0 ? filteredHistory[type] : buildFallbackHistory(type, rangeMilliseconds[activeTimeRange]),
     ])
   );
-  const storedEnvironmentalEvents = buildEnvironmentalEvents(sensorHistory);
-  const environmentalEvents = !hasPairedDevice ? [] : storedEnvironmentalEvents.length > 0 ? storedEnvironmentalEvents : buildFallbackEnvironmentalEvents();
+  const storedEnvironmentalEvents = buildEnvironmentalEvents(sensorHistory, sensorConfig);
+  const environmentalEvents = !hasPairedDevice ? [] : storedEnvironmentalEvents;
+  const environmentHistoryPageCount = Math.max(1, Math.ceil(environmentalEvents.length / environmentHistoryPageSize));
+  const visibleEnvironmentalEvents = environmentalEvents.slice(
+    (environmentHistoryPage - 1) * environmentHistoryPageSize,
+    environmentHistoryPage * environmentHistoryPageSize,
+  );
+  useEffect(() => {
+    setEnvironmentHistoryPage((page) => Math.min(page, environmentHistoryPageCount));
+  }, [environmentHistoryPageCount]);
 
   return (
     <div className="space-y-6">
@@ -1497,8 +1507,8 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
         </div>
       </section>}
 
-      <div className="grid gap-6 lg:grid-cols-[1.6fr_1fr]">
-        <section className="environment-history dashboard-card p-4 sm:p-6">
+      <div className="grid items-stretch gap-6 lg:grid-cols-[1.6fr_1fr]">
+        <section className="environment-history dashboard-card h-full p-4 sm:p-6">
           <h2 className="dashboard-section-title">
             Environmental Event History
           </h2>
@@ -1515,7 +1525,7 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
               <tbody className="divide-y divide-[#f1f5f9]">
                 {environmentalEvents.length === 0 ? (
                   <tr><td colSpan={4} className="py-10 text-center text-xs text-[#64748b]">No meaningful environmental events are stored in Firebase yet.</td></tr>
-                ) : environmentalEvents.map((row) => (
+                ) : visibleEnvironmentalEvents.map((row) => (
                   <tr key={`${row.timestamp}-${row.event}`} className={`text-xs text-[#475569] hover:bg-[#f8fbf9] ${row.isFallback ? "bg-[#fffdf5]" : ""}`}>
                     <td data-label="Time" className="py-3.5 pr-4 whitespace-nowrap">{new Date(row.timestamp).toLocaleString([], { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}</td>
                     <td data-label="Event" className="py-3.5 pr-4 font-bold text-[#1e293b]">{row.event}</td>
@@ -1527,6 +1537,8 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
                             ? "bg-[#fee2e2] text-[#b91c1c] ring-1 ring-inset ring-[#fecaca]"
                             : row.status === "WARNING"
                             ? "bg-[#f8f5e9] text-[#554d35] ring-1 ring-inset ring-[#ded5b5]"
+                            : row.status === "CAUTION"
+                            ? "bg-[#fff8e6] text-[#a16207] ring-1 ring-inset ring-[#f3d48a]"
                             : "bg-[#eaf7ee] text-[#15803d]"
                         }`}
                       >
@@ -1538,14 +1550,32 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
               </tbody>
             </table>
           </div>
-          <div className="mt-6 flex justify-center">
-            <button className="inline-flex items-center gap-2 rounded-lg border border-[#dfe7e1] bg-white px-5 py-2.5 text-xs font-bold text-[#27352f] shadow-sm hover:bg-[#f8fafc] transition">
-              View Complete Sensor History <ChevronRight size={14} />
-            </button>
-          </div>
+          {environmentalEvents.length > environmentHistoryPageSize && (
+            <div className="mt-4 flex items-center justify-between border-t border-[#eef1ee] pt-4 text-xs text-[#64748b]">
+              <span>Page {environmentHistoryPage} of {environmentHistoryPageCount}</span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEnvironmentHistoryPage((page) => Math.max(1, page - 1))}
+                  disabled={environmentHistoryPage === 1}
+                  className="rounded-lg border border-[#dfe7e1] bg-white px-3 py-1.5 font-bold text-[#27352f] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEnvironmentHistoryPage((page) => Math.min(environmentHistoryPageCount, page + 1))}
+                  disabled={environmentHistoryPage === environmentHistoryPageCount}
+                  className="rounded-lg border border-[#dfe7e1] bg-white px-3 py-1.5 font-bold text-[#27352f] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
         </section>
 
-        <div className="threshold-guide min-w-0">
+        <div className="threshold-guide min-w-0 h-full">
           <MonitoringThresholdGuide {...sensorConfig} />
         </div>
       </div>
