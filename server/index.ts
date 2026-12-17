@@ -38,13 +38,11 @@ export async function createApp() {
       const ref = adminDatabase.ref(`monitoringDevices/${deviceId}`);
       const existing = await ref.get();
       if (existing.exists()) return res.json({ created: false, device: existing.val() });
-      const pairingToken = crypto.randomBytes(24).toString("base64url");
       const now = Date.now();
-      const device = { deviceId, name: "ESP32 Monitoring Device", pairingStatus: "unpaired", connectionStatus: "online", tokenHash: crypto.createHash("sha256").update(pairingToken).digest("hex"), pairingToken, tokenExpiresAt: now + 24 * 60 * 60 * 1000, createdAt: now, lastCommunicationAt: now, sensorTypes: ["rain", "soilMoisture", "tilt", "vibration"] };
+      const device = { deviceId, name: "ESP32 Monitoring Device", pairingStatus: "unpaired", connectionStatus: "online", createdAt: now, lastCommunicationAt: now, sensorTypes: ["rain", "soilMoisture", "tilt", "vibration"] };
       const created = await ref.transaction((value) => value ?? device);
       const result = created.snapshot.val();
-      const token = result.tokenHash === device.tokenHash ? pairingToken : undefined;
-      res.status(201).json({ created: created.committed, device: result, ...(token ? { pairingToken: token } : {}) });
+      res.status(201).json({ created: created.committed, device: result });
     } catch (error) { console.error("Device announcement failed", error); res.status(500).json({ error: "Unable to announce device." }); }
   });
 
