@@ -5218,6 +5218,7 @@ export default function Home() {
   });
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   useEffect(() => {
     if (!firebaseAuth) {
       setAuthReady(true);
@@ -5233,6 +5234,14 @@ export default function Home() {
       });
     });
   }, []);
+  useEffect(() => {
+    let active = true;
+    if (!authUser) { setIsAdmin(false); return undefined; }
+    void authUser.getIdTokenResult().then((result) => {
+      if (active) setIsAdmin(result.claims.admin === true || ["admin", "administrator", "bdrrmc"].includes(String(result.claims.role || "").toLowerCase()));
+    }).catch(() => { if (active) setIsAdmin(false); });
+    return () => { active = false; };
+  }, [authUser]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [alertSettingsOpen, setAlertSettingsOpen] = useState(false);
   const [announcementFormOpen, setAnnouncementFormOpen] = useState(false);
@@ -5618,6 +5627,7 @@ export default function Home() {
   }, [addNotification, userMap, authUser]);
 
   if (!authReady && page !== "reset-password") return <div className="grid min-h-screen place-items-center bg-white text-sm font-semibold text-[#006b37]">Loading secure session…</div>;
+  if (authUser && !isAdmin && page !== "login" && page !== "forgot-password" && page !== "reset-password") return <div className="grid min-h-screen place-items-center bg-[#f6fbf7] p-6 text-center"><div className="max-w-md rounded-2xl bg-white p-8 shadow-sm"><h1 className="text-xl font-extrabold text-[#27352f]">Administrator access required</h1><p className="mt-2 text-sm text-[#64748b]">This web dashboard is restricted to authorized SlopeSense administrators.</p><button className="mt-5 rounded-lg bg-[#087442] px-4 py-2 text-sm font-bold text-white" onClick={() => signOut(firebaseAuth)}>Sign out</button></div></div>;
   if (page === "reset-password") return <ResetPasswordAction onBackToLogin={() => { window.history.replaceState({}, "", "/"); setPage("login"); }} />;
   if (page === "login") return <Login onEnter={() => { localStorage.removeItem("slopesense-explicit-logout"); setPage("dashboard"); }} onForgotPassword={() => setPage("forgot-password")} />;
   if (page === "forgot-password") return <ForgotPassword onBack={() => setPage("login")} />;

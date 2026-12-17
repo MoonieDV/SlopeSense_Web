@@ -64,6 +64,23 @@ export async function createApp() {
     catch (error) { res.status((error as { status?: number }).status ?? 401).json({ error: "Unable to load monitoring devices." }); }
   });
 
+  app.post("/api/devices/prepare", async (req, res) => {
+    try {
+      const decoded = await requireAdmin(req);
+      const deviceId = String(req.body?.deviceId || "").trim();
+      const pairingToken = String(req.body?.pairingToken || "");
+      if (!/^SLOPE-[A-Z0-9-]{4,40}$/.test(deviceId) || pairingToken.length < 16) return res.status(400).json({ error: "Invalid device identity." });
+      const now = Date.now();
+      const tokenHash = crypto.createHash("sha256").update(pairingToken).digest("hex");
+      const result = await adminDatabase.ref(`monitoringDevices/${deviceId}`).transaction((device: any) => {
+        if (device?.pairingStatus === "paired" && device.assignedAdminUid !== decoded.uid) return;
+        return { ...(device || {}), deviceId, name: device?.name || "ESP32 Monitoring Device", pairingStatus: "unpaired", connectionStatus: "offline", tokenHash, tokenExpiresAt: now + 10 * 60 * 1000, createdAt: device?.createdAt || now, createdBy: device?.createdBy || decoded.uid, sensorTypes: device?.sensorTypes || ["rain", "soilMoisture", "tilt", "vibration"] };
+      });
+      if (!result.committed) return res.status(409).json({ error: "Device is already assigned to another administrator." });
+      res.json({ deviceId });
+    } catch (error) { res.status((error as { status?: number }).status ?? 401).json({ error: "Unable to prepare device." }); }
+  });
+
   app.post("/api/devices/register", async (req, res) => {
     try {
       const decoded = await requireAdmin(req);
@@ -87,11 +104,21 @@ export async function createApp() {
         if (device.pairingStatus === "paired") return;
         const hash = crypto.createHash("sha256").update(String(pairingToken)).digest("hex");
         if (device.tokenHash !== hash || Number(device.tokenExpiresAt) < Date.now()) return;
-        return { ...device, pairingStatus: "paired", pairingToken: null, pairingTokenHash: hash, tokenHash: null, tokenExpiresAt: null, assignedLocation: location.trim(), pairedAt: Date.now(), pairedBy: decoded.uid };
+        return { ...device, pairingStatus: "paired", tokenHash: null, tokenExpiresAt: null, assignedLocation: location.trim(), assignedAdminUid: decoded.uid, pairedAt: Date.now(), pairedBy: decoded.uid, pairedByUid: decoded.uid, pairedByEmail: decoded.email || null, qrRemovedAt: null, pairingQrPayload: JSON.stringify({ type: "slopesense-device", deviceId: device.deviceId, name: device.name || "ESP32 Monitoring Device", destination: `${process.env.PUBLIC_WEB_URL || "https://slope-sense-web.vercel.app"}/devices/${device.deviceId}`, sensorTypes: device.sensorTypes || ["rain", "soilMoisture", "tilt", "vibration"] }) };
       });
       if (!result.committed) return res.status(409).json({ error: "The token is invalid, expired, or the device is already paired." });
       res.json(result.snapshot.val());
     } catch (error) { res.status((error as { status?: number }).status ?? 401).json({ error: "Unable to pair monitoring device." }); }
+  });
+
+  app.get("/api/devices/:deviceId/qr", async (req, res) => {
+    try {
+      const decoded = await requireAdmin(req);
+      const snapshot = await adminDatabase.ref(`monitoringDevices/${req.params.deviceId}`).get();
+      const device = snapshot.val();
+      if (!device || device.pairingStatus !== "paired" || device.assignedAdminUid !== decoded.uid) return res.status(404).json({ error: "Paired device not found." });
+      res.json({ deviceId: device.deviceId, payload: device.pairingQrPayload, sensors: device.sensorTypes || ["rain", "soilMoisture", "tilt", "vibration"] });
+    } catch (error) { res.status((error as { status?: number }).status ?? 401).json({ error: "Unable to load device QR data." }); }
   });
 
   app.post("/api/devices/:deviceId/unpair", async (req, res) => {

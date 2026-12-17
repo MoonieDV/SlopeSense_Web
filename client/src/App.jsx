@@ -5,10 +5,11 @@ import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
+import DeviceInfo from "./pages/DeviceInfo";
 import "./index.css";
 
 function Router() {
-  return <Switch><Route path="/" component={Home} /><Route path="/auth/action" component={Home} /><Route path="/__/auth/action" component={Home} /><Route path="/404" component={NotFound} /><Route component={NotFound} /></Switch>;
+  return <Switch><Route path="/" component={Home} /><Route path="/devices/:deviceId" component={DeviceInfo} /><Route path="/auth/action" component={Home} /><Route path="/__/auth/action" component={Home} /><Route path="/404" component={NotFound} /><Route component={NotFound} /></Switch>;
 }
 
 export default function App() {

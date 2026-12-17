@@ -14,6 +14,8 @@ services:
         sync: false
       - key: DEVICE_ANNOUNCE_SECRET
         sync: false
+      - key: PUBLIC_WEB_URL
+        value: https://slope-sense-web.vercel.app
       - key: VITE_SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
