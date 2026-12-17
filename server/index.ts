@@ -16,9 +16,22 @@ export async function createApp() {
   const app = express();
   app.use(express.json({ limit: "8mb" }));
 
-  const serviceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON
-    ? JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON)
-    : undefined;
+  let serviceAccount: Record<string, unknown> | undefined;
+  const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  const serviceAccountBase64 = process.env.FIREBASE_SERVICE_ACCOUNT_JSON_BASE64?.trim();
+  if (serviceAccountJson) {
+    try {
+      serviceAccount = JSON.parse(serviceAccountJson);
+    } catch (error) {
+      console.error("FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON.", error);
+    }
+  } else if (serviceAccountBase64) {
+    try {
+      serviceAccount = JSON.parse(Buffer.from(serviceAccountBase64, "base64").toString("utf8"));
+    } catch (error) {
+      console.error("FIREBASE_SERVICE_ACCOUNT_JSON_BASE64 is not valid.", error);
+    }
+  }
   const databaseURL = process.env.FIREBASE_DATABASE_URL || process.env.VITE_FIREBASE_DATABASE_URL;
   const deviceAnnounceSecret = process.env.DEVICE_ANNOUNCE_SECRET;
   const adminApp = getApps()[0] ?? initializeApp({
