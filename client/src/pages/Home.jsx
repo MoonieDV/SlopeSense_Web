@@ -1873,13 +1873,14 @@ const buildReadableLiveAlerts = (liveSensors = {}, location = "Monitoring locati
   return alerts.sort((a, b) => b.detectedAt - a.detectedAt);
 };
 
-function SimplifiedAlertsPage({ liveSensors = {}, profile = {}, sensorHistory = {}, setPage }) {
+function SimplifiedAlertsPage({ liveSensors = {}, profile = {}, sensorHistory = {}, setPage, pairedDevices = [], selectedDeviceId = "", onSelectDeviceId }) {
   const [searchTerm, setSearchTerm] = useState("");
   const [filter, setFilter] = useState("all");
   const [selectedAlert, setSelectedAlert] = useState(null);
   const barangay = profile.barangay ? (/^barangay\b/i.test(profile.barangay) ? profile.barangay : `Barangay ${profile.barangay}`) : "Monitoring area";
   const location = [barangay, profile.city].filter(Boolean).join(", ");
-  const alerts = [...buildReadableLiveAlerts(liveSensors, location, sensorHistory)].sort((a, b) => b.detectedAt - a.detectedAt);
+  const selectedHistory = Object.fromEntries(Object.keys(historyTypeAliases).map((type) => [type, (sensorHistory[type] ?? []).filter((record) => record.deviceId === selectedDeviceId)]));
+  const alerts = [...buildReadableLiveAlerts(liveSensors, location, selectedHistory)].sort((a, b) => b.detectedAt - a.detectedAt);
   const activeCount = alerts.filter((alert) => alert.status === "attention").length;
   const resolvedCount = alerts.filter((alert) => alert.status === "resolved").length;
   const visibleAlerts = alerts.filter((alert) => {
@@ -1910,6 +1911,7 @@ function SimplifiedAlertsPage({ liveSensors = {}, profile = {}, sensorHistory = 
             <p className="mt-0.5 text-xs text-[#64748b]">Newest conditions appear first.</p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
+            {pairedDevices.length > 1 && <select aria-label="Alert device" value={selectedDeviceId} onChange={(event) => onSelectDeviceId?.(event.target.value)} className="rounded-lg border border-[#dfe7e1] bg-white px-3 py-2 text-xs font-semibold text-[#475569] outline-none focus:border-[#087442]">{pairedDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{`${device.assignedLocation || "Unnamed deployment"} (${device.deviceId})`}</option>)}</select>}
             <div className="flex items-center gap-2 rounded-lg border border-[#dfe7e1] bg-white px-3 py-2 text-[#64748b]">
               <Search size={15} />
               <input value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Search alerts" className="w-full bg-transparent text-xs text-[#27352f] outline-none sm:w-48" />
@@ -5860,6 +5862,9 @@ export default function Home() {
                     profile={profile}
                     sensorHistory={sensorHistory}
                     setPage={setPage}
+                    pairedDevices={pairedDevices}
+                    selectedDeviceId={selectedDeviceId}
+                    onSelectDeviceId={setSelectedDeviceId}
                   />
                 )}
                 {page === "incidents" && (
