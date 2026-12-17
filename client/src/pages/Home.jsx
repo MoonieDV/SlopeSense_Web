@@ -5237,10 +5237,12 @@ export default function Home() {
   useEffect(() => {
     let active = true;
     if (!authUser) { setIsAdmin(false); return undefined; }
-    void authUser.getIdTokenResult().then((result) => {
-      if (active) setIsAdmin(result.claims.admin === true || ["admin", "administrator", "bdrrmc"].includes(String(result.claims.role || "").toLowerCase()));
-    }).catch(() => { if (active) setIsAdmin(false); });
-    return () => { active = false; };
+    const profileRef = dbRef(firebaseDatabase, `users/${authUser.uid}`);
+    const unsubscribe = onValue(profileRef, (snapshot) => {
+      const profile = snapshot.val() || {};
+      setIsAdmin(profile.admin === true || ["admin", "administrator", "bdrrmc"].includes(String(profile.role || "").toLowerCase()));
+    }, () => setIsAdmin(false));
+    return () => { active = false; unsubscribe(); };
   }, [authUser]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [alertSettingsOpen, setAlertSettingsOpen] = useState(false);

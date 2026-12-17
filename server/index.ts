@@ -50,8 +50,9 @@ export async function createApp() {
     const authorization = req.header("authorization") ?? "";
     const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
     const decoded = await adminAuth.verifyIdToken(token);
-    const role = String(decoded.role ?? decoded.userRole ?? "").toLowerCase();
-    if (decoded.admin !== true && !["admin", "administrator", "bdrrmc"].includes(role)) {
+    const profile = (await adminDatabase.ref(`users/${decoded.uid}`).get()).val() ?? {};
+    const role = String(profile.role ?? decoded.role ?? decoded.userRole ?? "").toLowerCase();
+    if (profile.admin !== true && decoded.admin !== true && !["admin", "administrator", "bdrrmc"].includes(role)) {
       const error = new Error("Administrator access is required.");
       (error as Error & { status?: number }).status = 403;
       throw error;
