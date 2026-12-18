@@ -876,16 +876,38 @@ const getHistoryValue = (type, record = {}) => {
   return getDetectionState(record, ["vibrationDetected", "detected", "value", "level", "status"]) ? 1 : 0;
 };
 
-const normalizeSensorHistory = (value = {}) => Object.fromEntries(
-  Object.entries(historyTypeAliases).map(([type, aliases]) => {
-    const source = aliases.map((alias) => value?.[alias]).find(Boolean) ?? {};
-    const recordsSource = source.history ?? source.readings ?? source;
-    const records = (Array.isArray(recordsSource) ? recordsSource : Object.values(recordsSource ?? {}))
-      .filter((record) => record && typeof record === "object" && getHistoryTimestamp(record) > 0)
-      .sort((a, b) => getHistoryTimestamp(a) - getHistoryTimestamp(b));
-    return [type, records];
-  })
-);
+const normalizeSensorHistory = (value = {}) => {
+  const groupedByDevice = Object.entries(value).filter(([key, item]) =>
+    /^SLOPE-[A-Z0-9-]+$/i.test(key) && item && typeof item === "object"
+  );
+  const sourceByType = {};
+  const addRecords = (type, source, deviceId) => {
+    const recordsSource = source?.history ?? source?.readings ?? source ?? {};
+    const records = Array.isArray(recordsSource) ? recordsSource : Object.values(recordsSource);
+    sourceByType[type] = [
+      ...(sourceByType[type] ?? []),
+      ...records
+        .filter((record) => record && typeof record === "object" && getHistoryTimestamp(record) > 0)
+        .map((record) => ({ ...record, deviceId: record.deviceId || deviceId }))
+    ];
+  };
+  if (groupedByDevice.length > 0) {
+    for (const [deviceId, deviceHistory] of groupedByDevice) {
+      for (const [type, aliases] of Object.entries(historyTypeAliases)) {
+        for (const alias of aliases) if (deviceHistory?.[alias]) addRecords(type, deviceHistory[alias], deviceId);
+      }
+    }
+  } else {
+    for (const [type, aliases] of Object.entries(historyTypeAliases)) {
+      const source = aliases.map((alias) => value?.[alias]).find(Boolean) ?? {};
+      addRecords(type, source, "");
+    }
+  }
+  return Object.fromEntries(Object.keys(historyTypeAliases).map((type) => [
+    type,
+    (sourceByType[type] ?? []).sort((a, b) => getHistoryTimestamp(a) - getHistoryTimestamp(b))
+  ]));
+};
 
 const filterHistoryForDevice = (history = {}, selectedDeviceId = "") =>
   Object.fromEntries(
