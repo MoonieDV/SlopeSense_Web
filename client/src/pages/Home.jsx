@@ -1429,7 +1429,7 @@ function DeviceManagement({ monitoringSensorData = [], onSelectDevice, currentUs
   const downloadQr = async (device) => { try { const response = await fetch(qrUrl(device)); if (!response.ok) throw new Error("Unable to download the QR code."); const blob = await response.blob(); const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = `${device.deviceId}-pairing-qr.png`; document.body.appendChild(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(link.href), 1000); } catch (error) { toast.error(error.message || "Unable to download the QR code."); } };
   const printQr = (device) => { const printWindow = window.open("", "_blank", "noopener,noreferrer,width=700,height=800"); if (!printWindow) return toast.error("Allow pop-ups to preview the QR code."); const imageUrl = qrUrl(device); printWindow.document.write(`<html><head><title>${device.deviceId} Pairing QR</title><style>body{font-family:Arial,sans-serif;text-align:center;padding:32px;color:#27352f}main{max-width:560px;margin:0 auto}img{display:block;width:420px;max-width:90vw;margin:24px auto}h1{font-size:22px}p{font-family:monospace;color:#52635a}.actions{display:flex;justify-content:center;gap:12px;margin-top:24px}button{border:0;border-radius:8px;background:#087442;color:#fff;cursor:pointer;font-weight:700;padding:12px 20px}button.secondary{background:#e8f2eb;color:#087442}@media print{.actions{display:none}body{padding:0}}</style></head><body><main><h1>SlopeSense ESP32 Pairing</h1><p>${device.deviceId}</p><img src="${imageUrl}" alt="Pairing QR code for ${device.deviceId}" /><div class="actions"><button onclick="window.print()">Print QR</button><button class="secondary" onclick="window.close()">Close Preview</button></div></main></body></html>`); printWindow.document.close(); };
   return <section className="dashboard-card p-5 sm:p-6">
-    <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#edf0ed] pb-4"><div><h2 className="dashboard-section-title">ESP32 Monitoring Devices</h2><p className="mt-1 text-xs text-[#64748b]">One device groups the four environmental sensors and one deployment location.</p></div></div>
+    <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#edf0ed] pb-4"><div><h2 className="dashboard-section-title">ESP32 Monitoring Devices</h2><p className="mt-1 text-xs text-[#64748b]">Each device reports the sensors that are actually connected to it.</p></div></div>
     {visibleDevices.filter((device) => device.pairingQrPayload).length > 0 && <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{visibleDevices.filter((device) => device.pairingQrPayload).map((device) => <div key={`qr-${device.deviceId}`} className="rounded-xl border border-[#b9d8c5] bg-[#f6fbf7] p-4"><div className="text-xs font-bold text-[#087442]">{device.assignedLocation || "Assigned deployment"}</div><div className="mt-1 font-mono text-sm font-extrabold text-[#27352f]">{device.deviceId}</div><button type="button" onClick={() => { setSelectedDevice(device); onSelectDevice?.(device); }} className="mt-3 block w-full rounded-lg bg-white p-3 transition hover:ring-2 hover:ring-[#087442]/30"><img className="mx-auto aspect-square w-full max-w-[240px]" alt={`Device information QR code for ${device.assignedLocation || device.deviceId}`} src={qrUrl(device)} /><span className="mt-2 block text-[10px] font-bold text-[#087442]">View deployment readings</span></button><p className="mt-2 text-center text-[10px] text-[#64748b]">Device information QR · SSID: {device.wifiSsid || "configured"}</p><div className="mt-3 grid grid-cols-2 gap-2"><button type="button" onClick={() => downloadQr(device)} className="rounded-lg border border-[#b9d8c5] bg-white px-3 py-2 text-xs font-bold text-[#087442]">Download QR</button><button type="button" onClick={() => printQr(device)} className="rounded-lg bg-[#087442] px-3 py-2 text-xs font-bold text-white">Print QR</button></div><button type="button" onClick={() => removeQr(device)} className="mt-2 w-full rounded-lg border border-[#f1c4bd] bg-white px-3 py-2 text-xs font-bold text-[#b42318] transition hover:bg-[#fff4f2]">Remove Pairing & QR</button></div>)}</div>}
   </section>;
 }
@@ -1468,6 +1468,9 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
   const [environmentHistoryPage, setEnvironmentHistoryPage] = useState(1);
   const environmentHistoryPageSize = 8;
   const deviceScopedHistory = sensorHistory;
+  const hasConnectedSensor = Object.values(liveSensors).some(
+    (sensor) => sensor && Object.keys(sensor).length > 0,
+  );
   const historyForDisplay = deviceScopedHistory;
   const storedEnvironmentalEvents = buildEnvironmentalEvents(deviceScopedHistory, sensorConfig);
   const environmentalEvents = !hasPairedDevice ? [] : storedEnvironmentalEvents;
@@ -1488,14 +1491,15 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
     <div className="space-y-6">
       <DeviceManagement currentUser={currentUser} monitoringSensorData={monitoringSensorData} onSelectDevice={(device) => { setSelectedDevice(device); onSelectDeviceId?.(device?.deviceId || ""); window.setTimeout(() => document.getElementById("grouped-device-readings")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); }} />
       {!hasPairedDevice && <div className="rounded-xl border border-dashed border-[#b9d8c5] bg-[#f6fbf7] p-6 text-center text-sm text-[#526057]">No sensor device is paired to this account yet. Pair an ESP32 device above using its QR code to enable sensor readings.</div>}
-      <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
+      {hasPairedDevice && !hasConnectedSensor && <div className="rounded-xl border border-dashed border-[#d8e2dc] bg-[#f8fbf9] p-8 text-center"><div className="text-sm font-extrabold text-[#27352f]">No sensor connected</div><p className="mt-1 text-xs text-[#64748b]">This ESP32 device has not reported any connected sensors.</p></div>}
+      {hasConnectedSensor && <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
         {selectedDevice && hasPairedDevice && <div id="grouped-device-readings" className="dashboard-card col-span-full flex flex-wrap items-center justify-between gap-3 border-[#b9d8c5] bg-[#f6fbf7] p-4"><div><div className="text-[0.68rem] font-bold uppercase tracking-[0.08em] text-[#087442]">Selected ESP32 sensor group</div><div className="mt-1 font-mono text-sm font-extrabold text-[#27352f]">{selectedDevice.deviceId}</div><div className="mt-1 text-xs text-[#64748b]">The four readings and history below belong to this device.</div></div><button type="button" onClick={() => setSelectedDevice(null)} className="rounded-lg p-2 text-[#64748b] hover:bg-white" aria-label="Clear selected device"><X size={18} /></button></div>}
         {monitoringSensorData.map((sensor) => (
           <MonitoringSensorCard key={sensor.name} sensor={sensor} />
         ))}
-      </div>
+      </div>}
 
-      {hasPairedDevice && <section className="dashboard-card p-5 sm:p-6">
+      {hasPairedDevice && hasConnectedSensor && <section className="dashboard-card p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#edf0ed] pb-4">
           <div>
             <h2 className="dashboard-section-title">
