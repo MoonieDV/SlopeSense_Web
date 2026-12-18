@@ -1629,6 +1629,8 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
     rainTrigger: 601,
     rainWarning: 601,
     rainEvacuation: 801,
+    rainDryRaw: 0,
+    rainWetRaw: 4095,
     tiltAdvisory: 2,
     tiltWarning: 5,
     tiltEvacuation: 10,
@@ -1670,6 +1672,8 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
         rainTrigger: Number(value.rain?.trigger ?? rainWarn),
         rainWarning: rainWarn,
         rainEvacuation: Number(value.rain?.evacuation ?? defaults.rainEvacuation),
+        rainDryRaw: Number(value.rain?.dryRaw ?? defaults.rainDryRaw),
+        rainWetRaw: Number(value.rain?.wetRaw ?? defaults.rainWetRaw),
         tiltAdvisory: Number(value.tilt?.advisory ?? defaults.tiltAdvisory),
         tiltWarning: Number(value.tilt?.warning ?? defaults.tiltWarning),
         tiltEvacuation: Number(value.tilt?.evacuation ?? defaults.tiltEvacuation),
@@ -1716,13 +1720,16 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
     if (Number(settings.soilDryRaw) === Number(settings.soilWetRaw)) {
       errors.soilRaw = "Dry raw ADC and Wet raw ADC must be different values.";
     }
+    if (Number(settings.rainDryRaw) === Number(settings.rainWetRaw)) {
+      errors.rainRaw = "Dry raw ADC and Wet raw ADC must be different values.";
+    }
     return errors;
   }, [settings]);
 
   const saveSettings = async () => {
     const numericKeys = [
       "soilAdvisory", "soilWarning", "soilEvacuation", "soilDryRaw", "soilWetRaw",
-      "rainAdvisory", "rainWarning", "rainEvacuation",
+      "rainAdvisory", "rainWarning", "rainEvacuation", "rainDryRaw", "rainWetRaw",
       "tiltAdvisory", "tiltWarning", "tiltEvacuation",
       "vibrationAdvisory", "vibrationWarning", "vibrationEvacuation",
       "soilSampleCount", "soilStabilitySeconds",
@@ -1757,6 +1764,8 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
           trigger: rainWarning,
           warning: rainWarning,
           evacuation: clamp(settings.rainEvacuation, 0, 4095),
+          dryRaw: clamp(settings.rainDryRaw, 0, 4095),
+          wetRaw: clamp(settings.rainWetRaw, 0, 4095),
         },
         tilt: {
           advisory: clamp(settings.tiltAdvisory, 0, 90),
@@ -1817,7 +1826,7 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
       icon: CloudRain,
       unit: "ADC",
       max: 4095,
-      help: "Set the raw ADC values required to trigger Light, Moderate, and Heavy rainfall alerts.",
+      help: "Set raw ADC thresholds for Light, Moderate, and Heavy rain, plus dry/wet calibration.",
       fields: [
         { key: "rainAdvisory", label: "Light / Caution (ADC)", tone: "caution" },
         { key: "rainWarning", label: "Moderate / Warning (ADC)", tone: "warning" },
@@ -1825,6 +1834,7 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
       ],
       sampleKey: "rainSampleCount",
       delayKey: "rainStabilitySeconds",
+      liveValue: hasNumericReading(liveSensors?.rain?.rawValue) ? Number(liveSensors.rain.rawValue) : null,
       liveBadge: hasNumericReading(liveSensors?.rain?.rawValue)
         ? `Live: ${liveSensors.rain.rawValue} ADC`
         : "No live reading",
@@ -1843,7 +1853,10 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
       ],
       sampleKey: null,
       delayKey: "tiltStabilitySeconds",
-      liveBadge: liveSensors?.tilt?.level ? `Live: ${liveSensors.tilt.level}` : "No live reading",
+      liveValue: hasNumericReading(liveSensors?.tilt?.tiltChange) ? Number(liveSensors.tilt.tiltChange) : null,
+      liveBadge: liveSensors?.tilt?.level
+        ? `Live: ${liveSensors.tilt.level}${hasNumericReading(liveSensors?.tilt?.tiltChange) ? ` · ${liveSensors.tilt.tiltChange}°` : ""}`
+        : "No live reading",
     },
     {
       id: "vibration",
@@ -1859,7 +1872,10 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
       ],
       sampleKey: null,
       delayKey: "vibrationStabilitySeconds",
-      liveBadge: liveSensors?.vibration?.level ? `Live: ${liveSensors.vibration.level}` : "No live reading",
+      liveValue: hasNumericReading(liveSensors?.vibration?.vibrationValue) ? Number(liveSensors.vibration.vibrationValue) : null,
+      liveBadge: liveSensors?.vibration?.level
+        ? `Live: ${liveSensors.vibration.level}${hasNumericReading(liveSensors?.vibration?.vibrationValue) ? ` · Raw: ${liveSensors.vibration.vibrationValue}` : ""}`
+        : "No live reading",
     },
   ];
 
@@ -1934,7 +1950,7 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
           <div className="flex gap-1.5 overflow-x-auto rounded-xl border border-[#dfe7e1] bg-[#f8faf9] p-1">
             {tabs.map((tab) => {
               const Icon = tab.icon;
-              const hasErr = Boolean(thresholdErrors[tab.id] || (tab.id === "soil" && thresholdErrors.soilRaw));
+              const hasErr = Boolean(thresholdErrors[tab.id] || (tab.id === "soil" && thresholdErrors.soilRaw) || (tab.id === "rain" && thresholdErrors.rainRaw));
               return (
                 <button
                   key={tab.id}
@@ -1974,13 +1990,26 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
               <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#64748b]">Alert Thresholds</div>
               <div className="grid gap-3 sm:grid-cols-3">
                 {currentTab.fields.map((field) => (
-                  <label key={field.key} className="block rounded-xl border border-[#e5ebe7] bg-[#fafcfb] p-3">
-                    <span className={`block text-[11px] font-extrabold ${
-                      field.tone === "danger" ? "text-[#b42318]" : field.tone === "warning" ? "text-[#b45309]" : "text-[#a16207]"
-                    }`}>
-                      {field.label}
-                    </span>
+                  <div key={field.key} className="rounded-xl border border-[#e5ebe7] bg-[#fafcfb] p-3">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <label htmlFor={`thresh-${field.key}`} className={`text-[11px] font-extrabold ${
+                        field.tone === "danger" ? "text-[#b42318]" : field.tone === "warning" ? "text-[#b45309]" : "text-[#a16207]"
+                      }`}>
+                        {field.label}
+                      </label>
+                      {currentTab.id !== "soil" && currentTab.liveValue !== null && (
+                        <button
+                          type="button"
+                          onClick={() => updateField(field.key, currentTab.liveValue)}
+                          className="shrink-0 rounded-md bg-[#eaf7ee] px-1.5 py-0.5 text-[10px] font-bold text-[#087442] hover:bg-[#d7f0df]"
+                          title={`Set to live reading (${currentTab.liveValue})`}
+                        >
+                          Live ({currentTab.liveValue})
+                        </button>
+                      )}
+                    </div>
                     <input
+                      id={`thresh-${field.key}`}
                       aria-label={field.label}
                       type="number"
                       min="0"
@@ -1989,7 +2018,7 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
                       onChange={(event) => updateField(field.key, event.target.value)}
                       className="mt-1.5 w-full rounded-lg border border-[#dfe7e1] bg-white px-2.5 py-2 text-sm font-bold text-[#1f2937] outline-none focus:border-[#006b37]"
                     />
-                  </label>
+                  </div>
                 ))}
               </div>
 
@@ -2015,10 +2044,16 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
               )}
             </div>
 
-            {activeTab === "soil" && (() => {
-              const liveSoilRaw = hasNumericReading(liveSensors?.soil?.rawValue) ? Number(liveSensors.soil.rawValue) : null;
-              const previewPercent = liveSoilRaw !== null
-                ? getCalibratedSoilPercent({ rawValue: liveSoilRaw }, { soilDryRaw: settings.soilDryRaw, soilWetRaw: settings.soilWetRaw })
+            {(activeTab === "soil" || activeTab === "rain") && (() => {
+              const isSoil = activeTab === "soil";
+              const dryKey = isSoil ? "soilDryRaw" : "rainDryRaw";
+              const wetKey = isSoil ? "soilWetRaw" : "rainWetRaw";
+              const rawErr = isSoil ? thresholdErrors.soilRaw : thresholdErrors.rainRaw;
+              const liveAdc = isSoil
+                ? (hasNumericReading(liveSensors?.soil?.rawValue) ? Number(liveSensors.soil.rawValue) : null)
+                : (hasNumericReading(liveSensors?.rain?.rawValue) ? Number(liveSensors.rain.rawValue) : null);
+              const previewPercent = liveAdc !== null
+                ? getCalibratedSoilPercent({ rawValue: liveAdc }, { soilDryRaw: settings[dryKey], soilWetRaw: settings[wetKey] })
                 : null;
               return (
                 <div className="mt-4 border-t border-[#edf0ed] pt-4">
@@ -2026,64 +2061,66 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
                     <div className="text-[11px] font-bold uppercase tracking-wider text-[#64748b]">Raw ADC Calibration (ESP32)</div>
                     {previewPercent !== null && (
                       <span className="rounded-full bg-[#eaf7ee] px-2.5 py-0.5 text-[11px] font-bold text-[#087442]">
-                        Preview with live raw ({liveSoilRaw}): {previewPercent}%
+                        Preview with live raw ({liveAdc}): {previewPercent}%
                       </span>
                     )}
                   </div>
                   <p className="mt-1 mb-2.5 text-[11px] text-[#64748b]">
-                    Capacitive soil sensors output a higher ADC when dry and lower ADC when wet. Place the probe in air or water and click Set from live.
+                    {isSoil
+                      ? "Capacitive soil sensors output a higher ADC when dry and lower ADC when wet. Place the probe in air or water and click Set from live."
+                      : "Calibrate the rain plate's dry baseline (0%) and full-water (100%) raw ADC values for your hardware module."}
                   </p>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="rounded-xl border border-[#e5ebe7] bg-[#fafcfb] p-3">
                       <div className="flex items-center justify-between gap-2">
-                        <label htmlFor="soil-dry-raw" className="text-[11px] font-bold text-[#475569]">Dry Raw Value (0% ADC)</label>
-                        {liveSoilRaw !== null && (
+                        <label htmlFor={`${activeTab}-dry-raw`} className="text-[11px] font-bold text-[#475569]">Dry Raw Value (0% ADC)</label>
+                        {liveAdc !== null && (
                           <button
                             type="button"
-                            onClick={() => updateField("soilDryRaw", liveSoilRaw)}
+                            onClick={() => updateField(dryKey, liveAdc)}
                             className="rounded-md bg-[#eaf7ee] px-2 py-0.5 text-[10px] font-bold text-[#087442] hover:bg-[#d7f0df]"
                           >
-                            Set from live ({liveSoilRaw})
+                            Set from live ({liveAdc})
                           </button>
                         )}
                       </div>
                       <input
-                        id="soil-dry-raw"
+                        id={`${activeTab}-dry-raw`}
                         type="number"
                         min="0"
                         max="4095"
-                        value={settings.soilDryRaw}
-                        onChange={(event) => updateField("soilDryRaw", event.target.value)}
+                        value={settings[dryKey]}
+                        onChange={(event) => updateField(dryKey, event.target.value)}
                         className="mt-1.5 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2 text-xs font-bold text-[#1f2937] outline-none focus:border-[#006b37]"
                       />
                     </div>
                     <div className="rounded-xl border border-[#e5ebe7] bg-[#fafcfb] p-3">
                       <div className="flex items-center justify-between gap-2">
-                        <label htmlFor="soil-wet-raw" className="text-[11px] font-bold text-[#475569]">Wet Raw Value (100% ADC)</label>
-                        {liveSoilRaw !== null && (
+                        <label htmlFor={`${activeTab}-wet-raw`} className="text-[11px] font-bold text-[#475569]">Wet Raw Value (100% ADC)</label>
+                        {liveAdc !== null && (
                           <button
                             type="button"
-                            onClick={() => updateField("soilWetRaw", liveSoilRaw)}
+                            onClick={() => updateField(wetKey, liveAdc)}
                             className="rounded-md bg-[#eaf7ee] px-2 py-0.5 text-[10px] font-bold text-[#087442] hover:bg-[#d7f0df]"
                           >
-                            Set from live ({liveSoilRaw})
+                            Set from live ({liveAdc})
                           </button>
                         )}
                       </div>
                       <input
-                        id="soil-wet-raw"
+                        id={`${activeTab}-wet-raw`}
                         type="number"
                         min="0"
                         max="4095"
-                        value={settings.soilWetRaw}
-                        onChange={(event) => updateField("soilWetRaw", event.target.value)}
+                        value={settings[wetKey]}
+                        onChange={(event) => updateField(wetKey, event.target.value)}
                         className="mt-1.5 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2 text-xs font-bold text-[#1f2937] outline-none focus:border-[#006b37]"
                       />
                     </div>
                   </div>
-                  {thresholdErrors.soilRaw && (
+                  {rawErr && (
                     <p className="mt-2 rounded-lg border border-[#fecaca] bg-[#fef2f2] px-3 py-2 text-[11px] font-semibold text-[#b91c1c]">
-                      {thresholdErrors.soilRaw}
+                      {rawErr}
                     </p>
                   )}
                 </div>
