@@ -1463,18 +1463,10 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
       });
     });
   }, [selectedDeviceId]);
-  const [activeTimeRange, setActiveTimeRange] = useState("7D");
   const [environmentHistoryPage, setEnvironmentHistoryPage] = useState(1);
   const environmentHistoryPageSize = 8;
-  const dayMs = 24 * 60 * 60 * 1000;
-  const rangeMilliseconds = { "1D": 1 * dayMs, "7D": 7 * dayMs, "14D": 14 * dayMs, "30D": 30 * dayMs, ALL: null };
-  const selectedRangeMs = rangeMilliseconds[activeTimeRange];
-  const cutoff = selectedRangeMs ? Date.now() - selectedRangeMs : 0;
   const deviceScopedHistory = sensorHistory;
-  const filteredHistory = Object.fromEntries(
-    Object.keys(historyTypeAliases).map((type) => [type, (deviceScopedHistory[type] ?? []).filter((record) => getHistoryTimestamp(record) >= cutoff)])
-  );
-  const historyForDisplay = filteredHistory;
+  const historyForDisplay = deviceScopedHistory;
   const storedEnvironmentalEvents = buildEnvironmentalEvents(deviceScopedHistory, sensorConfig);
   const environmentalEvents = !hasPairedDevice ? [] : storedEnvironmentalEvents;
   const environmentHistoryPageCount = Math.max(1, Math.ceil(environmentalEvents.length / environmentHistoryPageSize));
@@ -1507,15 +1499,7 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
             <h2 className="dashboard-section-title">
               Sensor Reading History
             </h2>
-            <p className="mt-1 text-xs text-[#64748b]">{selectedDevice ? `Readings for ${selectedDevice.deviceId} and its four grouped sensors.` : "Timestamped sensor readings for the selected period."}</p>
-          </div>
-
-          <div className="flex items-center gap-1.5 rounded-lg border border-[#dfe7e1] bg-white p-1">
-            {["1D", "7D", "14D", "30D", "ALL"].map((range) => (
-              <button key={range} onClick={() => setActiveTimeRange(range)} className={`rounded-md px-3 py-1.5 text-xs font-bold transition ${activeTimeRange === range ? "bg-[#006b37] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f3f7f4]"}`}>
-                {range === "ALL" ? "All" : range}
-              </button>
-            ))}
+            <p className="mt-1 text-xs text-[#64748b]">{selectedDevice ? `Readings for ${selectedDevice.deviceId} and its four grouped sensors.` : "Timestamped sensor readings from Firebase."}</p>
           </div>
         </div>
 
@@ -2928,6 +2912,13 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
     }
   }, [form.message]);
 
+  const [nowTs, setNowTs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowTs(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   useEffect(() => {
     if (!firebaseDatabase) return;
 
@@ -2935,18 +2926,22 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
     const unsubscribe = onValue(announcementsRef, (snapshot) => {
       const value = snapshot.val() ?? {};
       const rows = Object.entries(value)
-        .map(([id, item]) => ({
-          id,
-          title: item?.title || "Untitled announcement",
-          desc: item?.description || item?.message || "No description provided.",
-          plainDesc: stripRichTextToPlainText(item?.description || item?.message || "No description provided."),
-          type: item?.type || "Information",
-          priority: item?.priority || "Medium",
-          status: item?.status || "Published",
-          scheduledAt: item?.scheduledAt || null,
-          publishedAt: item?.publishedAt || null,
-          createdAt: Number(item?.createdAt || Date.now()),
-        }))
+        .map(([id, item]) => {
+          const rawDesc = item?.description || item?.message || "";
+          const plainDesc = stripRichTextToPlainText(rawDesc);
+          return {
+            id,
+            title: item?.title || "Untitled announcement",
+            desc: plainDesc ? rawDesc : "",
+            plainDesc: plainDesc || "No description provided.",
+            type: item?.type || "Information",
+            priority: item?.priority || "Medium",
+            status: item?.status || "Published",
+            scheduledAt: item?.scheduledAt || null,
+            publishedAt: item?.publishedAt || null,
+            createdAt: Number(item?.createdAt || Date.now()),
+          };
+        })
         .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
 
       setAnnouncements(rows);
@@ -2955,9 +2950,24 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
     return () => unsubscribe();
   }, []);
 
+  useEffect(() => {
+    if (!firebaseDatabase || announcements.length === 0) return;
+    const due = announcements.filter(
+      (row) => row.status === "Scheduled" && row.scheduledAt && Number(row.scheduledAt) <= nowTs
+    );
+    due.forEach((row) => {
+      void update(dbRef(firebaseDatabase, `announcements/${row.id}`), {
+        status: "Published",
+        publishedAt: Number(row.scheduledAt) || nowTs,
+      }).catch(() => {});
+    });
+  }, [announcements, nowTs]);
+
   const displayAnnouncements = announcements.map((row) => {
     const isArchived = row.status === "Archived";
-    const isScheduled = row.status === "Scheduled" || (row.scheduledAt && Number(row.scheduledAt) > Date.now());
+    const isScheduled = row.status === "Scheduled"
+      ? (!row.scheduledAt || Number(row.scheduledAt) > nowTs)
+      : Boolean(row.scheduledAt && Number(row.scheduledAt) > nowTs);
     const computedStatus = isArchived ? "Archived" : isScheduled ? "Scheduled" : "Published";
     const typeIcons = {
       "Weather Advisory": CloudRain,
@@ -3336,8 +3346,9 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
 
     const title = form.title.trim();
     const message = form.message.trim();
+    const plainMessage = stripRichTextToPlainText(message);
 
-    if (!title || !message) {
+    if (!title || !plainMessage) {
       toast.error("Announcement title and message are required.");
       return;
     }
@@ -3515,7 +3526,7 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
                           </span>
                           <div>
                             <div className="font-bold text-[#1e293b]">{row.title}</div>
-                            <div className="text-[11px] text-[#64748b] line-clamp-2 leading-relaxed">{row.plainDesc || row.desc}</div>
+                            <div className="text-[11px] text-[#64748b] line-clamp-2 leading-relaxed">{row.plainDesc}</div>
                           </div>
                         </div>
                       </td>
@@ -3666,10 +3677,14 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
             <div className="space-y-4 text-sm text-[#334155]">
               <div className="rounded-xl border border-[#dfe7e1] bg-[#f8fafc] p-3">
                 <div className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#64748b]">Announcement</div>
-                <div
-                  className="mt-2 whitespace-pre-wrap leading-6 text-[#1f2937] rich-text-content"
-                  dangerouslySetInnerHTML={{ __html: selectedAnnouncement.desc || "" }}
-                />
+                {selectedAnnouncement.desc ? (
+                  <div
+                    className="mt-2 whitespace-pre-wrap leading-6 text-[#1f2937] rich-text-content"
+                    dangerouslySetInnerHTML={{ __html: selectedAnnouncement.desc }}
+                  />
+                ) : (
+                  <p className="mt-2 text-xs text-[#64748b]">No description provided.</p>
+                )}
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
