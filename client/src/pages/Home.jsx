@@ -892,7 +892,7 @@ const filterHistoryForDevice = (history = {}, selectedDeviceId = "") =>
     Object.keys(historyTypeAliases).map((type) => [
       type,
       (history[type] ?? []).filter(
-        (record) => !selectedDeviceId || !record.deviceId || record.deviceId === selectedDeviceId
+        (record) => Boolean(selectedDeviceId && record.deviceId === selectedDeviceId)
       ),
     ])
   );
@@ -4714,7 +4714,9 @@ export default function Home() {
   if (page === "forgot-password") return <ForgotPassword onBack={() => setPage("login")} />;
   const [title, subtitle] = pageMeta[page];
   const displayedLiveSensors = hasPairedDevice ? liveSensors : {};
-  const displayedSensorHistory = hasPairedDevice ? sensorHistory : {};
+  const displayedSensorHistory = hasPairedDevice
+    ? filterHistoryForDevice(sensorHistory, selectedDeviceId)
+    : {};
   const sensorData = buildSensorData(displayedLiveSensors, sensorThresholds);
   const monitoringSensorData = buildMonitoringSensorData(displayedLiveSensors, sensorThresholds);
   const shouldShowAlertBadge = unreadNotifications > 0;

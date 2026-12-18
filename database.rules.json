@@ -7,6 +7,23 @@
         ".validate": "newData.child('admin').val() === data.child('admin').val() && newData.child('role').val() === data.child('role').val()"
       }
     },
+    "fcmTokens": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        "$deviceId": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.child('userId').val() === auth.uid && newData.child('deviceId').val() === $deviceId"
+        }
+      }
+    },
+    "announcements": {
+      ".read": "auth != null",
+      ".write": "auth != null && (root.child('users').child(auth.uid).child('admin').val() === true || root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'administrator' || root.child('users').child(auth.uid).child('role').val() === 'bdrrmc')"
+    },
+    "notificationEvents": {
+      ".read": "auth != null",
+      ".write": true
+    },
     "deviceAnnouncements": {
       "$deviceId": {
         ".read": "auth != null",
@@ -16,16 +33,23 @@
     "monitoringDevices": {
       ".read": "auth != null",
       "$deviceId": {
-        ".write": "auth != null && (root.child('users').child(auth.uid).child('admin').val() === true || root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'administrator')"
+        ".write": "auth != null && (root.child('users').child(auth.uid).child('admin').val() === true || root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'administrator' || root.child('users').child(auth.uid).child('role').val() === 'bdrrmc')",
+        "pairingStatus": {
+          ".read": true
+        }
       }
     },
     "sensors": {
+      ".read": "auth != null",
+      ".write": true,
       "$deviceId": {
         ".read": "auth != null",
         ".write": true
       }
     },
     "sensorHistory": {
+      ".read": "auth != null",
+      ".write": true,
       "$sensorType": {
         ".read": "auth != null",
         ".write": true
@@ -34,7 +58,7 @@
     "sensorConfig": {
       "$deviceId": {
         ".read": true,
-        ".write": "auth != null && (root.child('users').child(auth.uid).child('admin').val() === true || root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'administrator')"
+        ".write": "auth != null && (root.child('users').child(auth.uid).child('admin').val() === true || root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'administrator' || root.child('users').child(auth.uid).child('role').val() === 'bdrrmc')"
       }
     }
   }
