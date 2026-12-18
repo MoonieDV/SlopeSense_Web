@@ -4861,10 +4861,7 @@ export default function Home() {
   if (page === "forgot-password") return <ForgotPassword onBack={() => setPage("login")} />;
   const [title, subtitle] = pageMeta[page];
   const displayedLiveSensors = hasPairedDevice ? liveSensors : {};
-  const mergedSensorHistory = useMemo(
-    () => mergeSensorHistories(sensorHistory, liveSensorHistory),
-    [sensorHistory, liveSensorHistory]
-  );
+  const mergedSensorHistory = mergeSensorHistories(sensorHistory, liveSensorHistory);
   const displayedSensorHistory = hasPairedDevice
     ? filterHistoryForDevice(mergedSensorHistory, selectedDeviceId)
     : {};
