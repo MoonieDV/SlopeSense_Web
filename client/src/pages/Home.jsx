@@ -183,9 +183,8 @@ const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds)
   const hasSoilReading = hasNumericReading(soil.moisturePercent);
   const soilMoisture = hasSoilReading ? Number(soil.moisturePercent) : null;
   const rainADC = Number(rain.rawValue ?? rain.rainRawValue ?? rain.value ?? 0);
-  const soilDanger = Math.min(100, thresholds.soilWarning + 10);
   const soilState = hasSoilReading
-    ? getThresholdState(soilMoisture, Math.max(0, thresholds.soilWarning - 30), thresholds.soilWarning, soilDanger)
+    ? getThresholdState(soilMoisture, thresholds.soilAdvisory, thresholds.soilWarning, thresholds.soilEvacuation)
     : "OFFLINE";
   const rainState = getRainState(rainADC, thresholds);
   const soilWarning = hasSoilReading && soilState !== "NORMAL";
@@ -259,9 +258,8 @@ const buildMonitoringSensorData = (liveSensors = {}, thresholds = defaultSensorT
   const hasSoilReading = hasNumericReading(soil.moisturePercent);
   const soilMoisture = hasSoilReading ? Number(soil.moisturePercent) : null;
   const rainADC = Number(rain.rawValue ?? rain.rainRawValue ?? rain.value ?? 0);
-  const soilDanger = Math.min(100, thresholds.soilWarning + 10);
   const soilState = hasSoilReading
-    ? getThresholdState(soilMoisture, Math.max(0, thresholds.soilWarning - 30), thresholds.soilWarning, soilDanger)
+    ? getThresholdState(soilMoisture, thresholds.soilAdvisory, thresholds.soilWarning, thresholds.soilEvacuation)
     : "OFFLINE";
   const rainState = getRainState(rainADC, thresholds);
   const soilWarning = hasSoilReading && soilState !== "NORMAL";
@@ -1037,21 +1035,46 @@ function LiveReadingCard({ sensor }) {
 const soilClassification = (value, thresholds = defaultSensorThresholds) => value >= thresholds.soilEvacuation ? "Danger" : value >= thresholds.soilWarning ? "Warning" : value >= thresholds.soilAdvisory ? "Caution" : "Normal";
 const rainClassification = (value, thresholds = defaultSensorThresholds) => value >= thresholds.rainEvacuation ? "Heavy" : value >= thresholds.rainTrigger ? "Moderate" : value >= thresholds.rainAdvisory ? "Light" : "Dry";
 
+const mapRecordedStatus = (record = {}) => {
+  const raw = String(record.status ?? record.level ?? record.condition ?? "").trim().toUpperCase();
+  if (!raw) return null;
+  if (["DANGER", "CRITICAL", "EVACUATION", "HEAVY", "HEAVY RAIN"].includes(raw)) return "DANGER";
+  if (["WARNING", "HIGH", "MODERATE", "MODERATE RAIN"].includes(raw)) return "WARNING";
+  if (["CAUTION", "ADVISORY", "ELEVATED", "LIGHT", "LIGHT RAIN"].includes(raw)) return "CAUTION";
+  return null;
+};
+
 const buildEnvironmentalEvents = (history = {}, thresholds = defaultSensorThresholds) => {
   const events = [];
   const addTransitions = (type, classify, label, reading) => {
     let previous = null;
     (history[type] ?? []).forEach((record) => {
-      const current = classify(getHistoryValue(type, record), thresholds);
-      const changed = previous !== null && current !== previous;
-      const status = ["Danger", "Heavy"].includes(current) ? "DANGER" : ["Warning", "Moderate"].includes(current) ? "WARNING" : ["Caution", "Light"].includes(current) ? "CAUTION" : "NORMAL";
+      const value = getHistoryValue(type, record);
+      const classified = classify(value, thresholds);
+      const computedStatus = ["Danger", "Heavy"].includes(classified)
+        ? "DANGER"
+        : ["Warning", "Moderate"].includes(classified)
+          ? "WARNING"
+          : ["Caution", "Light"].includes(classified)
+            ? "CAUTION"
+            : "NORMAL";
+      const recordedStatus = mapRecordedStatus(record);
+      const status = recordedStatus || computedStatus;
+      if (status === "NORMAL") {
+        previous = classified;
+        return;
+      }
+      const displayLevel = recordedStatus
+        ? ({ DANGER: type === "rain" ? "Heavy" : "Danger", WARNING: type === "rain" ? "Moderate" : "Warning", CAUTION: type === "rain" ? "Light" : "Caution" }[recordedStatus] || classified)
+        : classified;
+      const changed = previous !== null && displayLevel !== previous;
       events.push({
         timestamp: getHistoryTimestamp(record),
-        event: changed ? `${label} changed from ${previous} to ${current}` : `${label} reading recorded`,
-        reading: reading(getHistoryValue(type, record), current),
+        event: changed ? `${label} changed from ${previous} to ${displayLevel}` : `${label} exceeded normal threshold`,
+        reading: reading(value, displayLevel),
         status,
       });
-      previous = current;
+      previous = displayLevel;
     });
   };
 
@@ -4636,7 +4659,11 @@ export default function Home() {
       setLiveSensors(nextSensors);
 
       const liveEntriesToAppend = {};
-      if (Object.keys(nextSensors.soil).length > 0 && hasNumericReading(nextSensors.soil.moisturePercent)) {
+      if (
+        Object.keys(nextSensors.soil).length > 0 &&
+        hasNumericReading(nextSensors.soil.moisturePercent) &&
+        Number(nextSensors.soil.moisturePercent) >= sensorThresholds.soilAdvisory
+      ) {
         const ts = nextSensors.soil.updatedAt || Date.now();
         const sig = `${selectedDeviceId}|${nextSensors.soil.moisturePercent}|${ts}`;
         if (lastLiveHistorySignatureRef.current.soil !== sig) {
@@ -4645,10 +4672,14 @@ export default function Home() {
             deviceId: selectedDeviceId,
             timestamp: ts,
             moisturePercent: Number(nextSensors.soil.moisturePercent),
+            level: nextSensors.soil.level,
           };
         }
       }
-      if (Object.keys(nextSensors.rain).length > 0) {
+      if (
+        Object.keys(nextSensors.rain).length > 0 &&
+        (Number(nextSensors.rain.rawValue) >= sensorThresholds.rainAdvisory || String(nextSensors.rain.level).toLowerCase() !== "dry")
+      ) {
         const ts = nextSensors.rain.updatedAt || Date.now();
         const sig = `${selectedDeviceId}|${nextSensors.rain.rawValue}|${ts}`;
         if (lastLiveHistorySignatureRef.current.rain !== sig) {
@@ -4657,10 +4688,11 @@ export default function Home() {
             deviceId: selectedDeviceId,
             timestamp: ts,
             rawValue: Number(nextSensors.rain.rawValue ?? 0),
+            level: nextSensors.rain.level,
           };
         }
       }
-      if (Object.keys(nextSensors.tilt).length > 0) {
+      if (Object.keys(nextSensors.tilt).length > 0 && nextSensors.tilt.tiltDetected) {
         const ts = nextSensors.tilt.updatedAt || Date.now();
         const sig = `${selectedDeviceId}|${Boolean(nextSensors.tilt.tiltDetected)}|${ts}`;
         if (lastLiveHistorySignatureRef.current.tilt !== sig) {
@@ -4668,11 +4700,11 @@ export default function Home() {
           liveEntriesToAppend.tilt = {
             deviceId: selectedDeviceId,
             timestamp: ts,
-            tiltDetected: Boolean(nextSensors.tilt.tiltDetected),
+            tiltDetected: true,
           };
         }
       }
-      if (Object.keys(nextSensors.vibration).length > 0) {
+      if (Object.keys(nextSensors.vibration).length > 0 && nextSensors.vibration.vibrationDetected) {
         const ts = nextSensors.vibration.updatedAt || Date.now();
         const sig = `${selectedDeviceId}|${Boolean(nextSensors.vibration.vibrationDetected)}|${ts}`;
         if (lastLiveHistorySignatureRef.current.vibration !== sig) {
@@ -4680,7 +4712,7 @@ export default function Home() {
           liveEntriesToAppend.vibration = {
             deviceId: selectedDeviceId,
             timestamp: ts,
-            vibrationDetected: Boolean(nextSensors.vibration.vibrationDetected),
+            vibrationDetected: true,
           };
         }
       }
