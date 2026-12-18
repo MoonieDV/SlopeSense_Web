@@ -161,7 +161,7 @@ const isSensorOffline = (sensor = {}) => {
   return !Number.isFinite(lastSeenAt) || lastSeenAt <= 0 || Date.now() - lastSeenAt > SENSOR_HEARTBEAT_TIMEOUT_MS;
 };
 
-const defaultSensorThresholds = { soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 301, rainTrigger: 601, rainEvacuation: 801, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800 };
+const defaultSensorThresholds = { soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 30, rainTrigger: 60, rainEvacuation: 80, rainDryRaw: 0, rainWetRaw: 4095, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800 };
 
 const getThresholdState = (value, advisory, warning, evacuation) => value >= evacuation ? "DANGER" : value >= warning ? "WARNING" : value >= advisory ? "CAUTION" : "NORMAL";
 const getRainState = (value, thresholds) => getThresholdState(value, thresholds.rainAdvisory, thresholds.rainTrigger, thresholds.rainEvacuation);
@@ -169,6 +169,15 @@ const getRainLabel = (state) => ({ NORMAL: "Dry", CAUTION: "Light rain", WARNING
 
 const hasNumericReading = (value) =>
   value !== undefined && value !== null && value !== "" && Number.isFinite(Number(value));
+
+const normalizeRainThreshold = (value, fallback) => {
+  if (!hasNumericReading(value)) return fallback;
+  const num = Number(value);
+  if (num > 100) {
+    return Math.max(0, Math.min(100, Math.round((num / (num > 1023 ? 4095 : 1023)) * 100)));
+  }
+  return Math.max(0, Math.min(100, num));
+};
 
 const getCalibratedSoilPercent = (soil = {}, thresholds = {}) => {
   if (
@@ -185,6 +194,30 @@ const getCalibratedSoilPercent = (soil = {}, thresholds = {}) => {
   return hasNumericReading(soil.moisturePercent) ? Number(soil.moisturePercent) : null;
 };
 
+const getCalibratedRainPercent = (rain = {}, thresholds = {}) => {
+  const rawCandidate = rain.rawValue ?? rain.rainRawValue ?? rain.value;
+  if (hasNumericReading(rawCandidate)) {
+    const raw = Number(rawCandidate);
+    if (
+      hasNumericReading(thresholds.rainDryRaw) &&
+      hasNumericReading(thresholds.rainWetRaw) &&
+      Number(thresholds.rainDryRaw) !== Number(thresholds.rainWetRaw)
+    ) {
+      const dry = Number(thresholds.rainDryRaw);
+      const wet = Number(thresholds.rainWetRaw);
+      return Math.round(Math.max(0, Math.min(100, ((raw - dry) / (wet - dry)) * 100)));
+    }
+    const directPct = rain.rainPercent ?? rain.wetnessPercent ?? rain.moisturePercent;
+    if (hasNumericReading(directPct)) {
+      return Math.round(Math.max(0, Math.min(100, Number(directPct))));
+    }
+    const maxAdc = raw > 1023 ? 4095 : 1023;
+    return Math.round(Math.max(0, Math.min(100, (raw / maxAdc) * 100)));
+  }
+  const directPct = rain.rainPercent ?? rain.wetnessPercent ?? rain.moisturePercent;
+  return hasNumericReading(directPct) ? Math.round(Math.max(0, Math.min(100, Number(directPct)))) : null;
+};
+
 const formatSensorUpdateTime = (sensor = {}) => {
   const timestamp = getSensorTimestamp(sensor) || Number(sensor.lastSeenAt);
   if (!Number.isFinite(timestamp) || timestamp <= 0) return "Last update unavailable";
@@ -198,13 +231,14 @@ const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds)
   const vibration = liveSensors.vibration ?? {};
   const soilMoisture = getCalibratedSoilPercent(soil, thresholds);
   const hasSoilReading = soilMoisture !== null;
-  const rainADC = Number(rain.rawValue ?? rain.rainRawValue ?? rain.value ?? 0);
+  const rainPercent = getCalibratedRainPercent(rain, thresholds);
+  const hasRainReading = rainPercent !== null;
   const soilState = hasSoilReading
     ? getThresholdState(soilMoisture, thresholds.soilAdvisory, thresholds.soilWarning, thresholds.soilEvacuation)
     : "OFFLINE";
-  const rainState = getRainState(rainADC, thresholds);
+  const rainState = hasRainReading ? getRainState(rainPercent, thresholds) : "OFFLINE";
   const soilWarning = hasSoilReading && soilState !== "NORMAL";
-  const rainWarning = rainState !== "NORMAL";
+  const rainWarning = hasRainReading && rainState !== "NORMAL";
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "level", "value", "status"]);
   const vibrationDetected = getDetectionState(vibration, ["vibrationDetected", "detected", "level", "value", "status"]);
   // Tilt and vibration are event detectors: once movement is detected, the
@@ -212,7 +246,7 @@ const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds)
   const tiltState = tiltDetected ? "CAUTION" : "NORMAL";
   const vibrationState = vibrationDetected ? "CAUTION" : "NORMAL";
   const soilOffline = isSensorOffline(soil) || !hasSoilReading;
-  const rainOffline = isSensorOffline(rain);
+  const rainOffline = isSensorOffline(rain) || !hasRainReading;
   const tiltOffline = isSensorOffline(tilt);
   const vibrationOffline = isSensorOffline(vibration);
 
@@ -234,8 +268,8 @@ const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds)
       name: "Rain Sensor",
       code: "",
       value: rainOffline ? "—" : getRainLabel(rainState),
-      reading: rainOffline ? "--" : `${rainADC}`,
-      detail: rainOffline ? "Reading unavailable" : "Raw sensor reading (ADC)",
+      reading: rainOffline ? "--" : `${rainPercent}%`,
+      detail: rainOffline ? "Reading unavailable" : "Surface wetness level (%)",
       state: rainOffline ? "OFFLINE" : rainState,
       tone: rainOffline ? "neutral" : "green",
       updated: rainOffline ? "Last update unavailable" : formatSensorUpdateTime(rain),
@@ -273,19 +307,20 @@ const buildMonitoringSensorData = (liveSensors = {}, thresholds = defaultSensorT
   const vibration = liveSensors.vibration ?? {};
   const soilMoisture = getCalibratedSoilPercent(soil, thresholds);
   const hasSoilReading = soilMoisture !== null;
-  const rainADC = Number(rain.rawValue ?? rain.rainRawValue ?? rain.value ?? 0);
+  const rainPercent = getCalibratedRainPercent(rain, thresholds);
+  const hasRainReading = rainPercent !== null;
   const soilState = hasSoilReading
     ? getThresholdState(soilMoisture, thresholds.soilAdvisory, thresholds.soilWarning, thresholds.soilEvacuation)
     : "OFFLINE";
-  const rainState = getRainState(rainADC, thresholds);
+  const rainState = hasRainReading ? getRainState(rainPercent, thresholds) : "OFFLINE";
   const soilWarning = hasSoilReading && soilState !== "NORMAL";
-  const rainWarning = rainState !== "NORMAL";
+  const rainWarning = hasRainReading && rainState !== "NORMAL";
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "level", "value", "status"]);
   const vibrationDetected = getDetectionState(vibration, ["vibrationDetected", "detected", "level", "value", "status"]);
   const tiltState = tiltDetected ? "CAUTION" : "NORMAL";
   const vibrationState = vibrationDetected ? "CAUTION" : "NORMAL";
   const soilOffline = isSensorOffline(soil) || !hasSoilReading;
-  const rainOffline = isSensorOffline(rain);
+  const rainOffline = isSensorOffline(rain) || !hasRainReading;
   const tiltOffline = isSensorOffline(tilt);
   const vibrationOffline = isSensorOffline(vibration);
 
@@ -303,9 +338,9 @@ const buildMonitoringSensorData = (liveSensors = {}, thresholds = defaultSensorT
     {
       id: "rain",
       name: "Rain Sensor",
-      code: "Raw ADC reading",
-      value: rainOffline ? "—" : `${rainADC}`,
-      detail: rainOffline ? "Reading unavailable" : `${getRainLabel(rainState)} (ADC)`,
+      code: "Wetness reading",
+      value: rainOffline ? "—" : `${rainPercent}%`,
+      detail: rainOffline ? "Reading unavailable" : `${getRainLabel(rainState)} (${rainPercent}%)`,
       state: rainOffline ? "OFFLINE" : rainState,
       tone: rainOffline ? "neutral" : "green",
       updated: rainOffline ? "Unavailable" : formatSensorUpdateTime(rain),
@@ -816,13 +851,12 @@ function MonitoringThresholdGuide({
   soilAdvisory = 60,
   soilWarning = 75,
   soilEvacuation = 90,
-  rainAdvisory = 301,
-  rainTrigger = 601,
-  rainEvacuation = 801,
+  rainAdvisory = 30,
+  rainTrigger = 60,
+  rainEvacuation = 80,
   tiltWarning = 5,
   vibrationWarning = 600,
 }) {
-  const rainMax = rainEvacuation > 1023 ? 4095 : 1023;
   const groups = [
     {
       title: "Soil Moisture",
@@ -835,13 +869,13 @@ function MonitoringThresholdGuide({
       ],
     },
     {
-      title: `Rainfall (0–${rainMax} ADC)`,
+      title: "Rainfall (0–100%)",
       icon: CloudRain,
       ranges: [
-        `0–${Math.max(0, rainAdvisory - 1)} - Dry / Normal`,
-        `${rainAdvisory}–${Math.max(rainAdvisory, rainTrigger - 1)} - Light / Caution`,
-        `${rainTrigger}–${Math.max(rainTrigger, rainEvacuation - 1)} - Moderate / Warning`,
-        `${rainEvacuation}–${rainMax} - Heavy / Danger`,
+        `Below ${rainAdvisory}% - Dry / Normal`,
+        `${rainAdvisory}–${Math.max(rainAdvisory, rainTrigger - 1)}% - Light / Caution`,
+        `${rainTrigger}–${Math.max(rainTrigger, rainEvacuation - 1)}% - Moderate / Warning`,
+        `${rainEvacuation}% or higher - Heavy / Danger`,
       ],
     },
     {
@@ -926,9 +960,9 @@ const getReportTimestamp = (item = {}) => {
   return numeric < 1e12 ? numeric * 1000 : numeric;
 };
 
-const getHistoryValue = (type, record = {}) => {
-  if (type === "soil") return Number(record.moisturePercent ?? record.soilMoisturePercent ?? record.value ?? 0);
-  if (type === "rain") return Number(record.rawValue ?? record.rainRawValue ?? record.value ?? 0);
+const getHistoryValue = (type, record = {}, thresholds = defaultSensorThresholds) => {
+  if (type === "soil") return getCalibratedSoilPercent(record, thresholds) ?? Number(record.value ?? 0);
+  if (type === "rain") return getCalibratedRainPercent(record, thresholds) ?? 0;
   if (type === "tilt") return getDetectionState(record, ["tiltDetected", "detected", "value", "level", "status"]) ? 1 : 0;
   return getDetectionState(record, ["vibrationDetected", "detected", "value", "level", "status"]) ? 1 : 0;
 };
@@ -1049,19 +1083,20 @@ const mergeSensorHistories = (stored = {}, live = {}) =>
     })
   );
 
-function ReferenceChart({ type, records = [] }) {
+function ReferenceChart({ type, records = [], thresholds = defaultSensorThresholds }) {
   const isEventType = type === "tilt" || type === "vibration";
   const values = useMemo(() => {
     const mapped = records
       .map((record) => ({
         timestamp: getHistoryTimestamp(record),
-        value: getHistoryValue(type, record),
+        value: getHistoryValue(type, record, thresholds),
       }))
-      .filter((item) => item.timestamp > 0);
-    return mapped.slice(-80);
-  }, [records, type]);
+      .filter((item) => item.timestamp > 0)
+      .slice(-80)
+      .map((item, idx) => ({ ...item, idx }));
+    return mapped;
+  }, [records, type, thresholds]);
 
-  const maxDataValue = values.reduce((max, item) => Math.max(max, item.value), 0);
   const config = {
     soil: {
       title: "Soil Moisture Trend",
@@ -1074,12 +1109,12 @@ function ReferenceChart({ type, records = [] }) {
     },
     rain: {
       title: "Rainfall History",
-      label: "Rainfall (ADC)",
+      label: "Wetness (%)",
       color: "#1e6cd8",
-      max: maxDataValue > 1023 ? 4095 : 1023,
-      ticks: maxDataValue > 1023 ? [0, 2048, 4095] : [0, 512, 1023],
-      formatY: (val) => String(val),
-      formatVal: (val) => `${val} ADC`,
+      max: 100,
+      ticks: [0, 50, 100],
+      formatY: (val) => `${val}%`,
+      formatVal: (val) => `${val}%`,
     },
     tilt: {
       title: "Slope Movement Events",
@@ -1139,7 +1174,7 @@ function ReferenceChart({ type, records = [] }) {
       ) : (
         <div className="mt-3 h-[175px] w-full min-w-0">
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={values} margin={{ top: 8, right: 10, left: -12, bottom: 2 }}>
+            <AreaChart data={values} margin={{ top: 8, right: 10, left: isEventType ? 2 : -8, bottom: 2 }}>
               <defs>
                 <linearGradient id={`chart-grad-${type}`} x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor={config.color} stopOpacity={0.22} />
@@ -1148,11 +1183,11 @@ function ReferenceChart({ type, records = [] }) {
               </defs>
               <CartesianGrid stroke="#edf2ee" strokeDasharray="3 3" vertical={false} />
               <XAxis
-                dataKey="timestamp"
-                type="number"
-                scale="time"
-                domain={values.length === 1 ? [start - 60000, start + 60000] : ["dataMin", "dataMax"]}
-                tickFormatter={formatAxisTime}
+                dataKey="idx"
+                tickFormatter={(idx) => {
+                  const ts = values[Number(idx)]?.timestamp;
+                  return ts ? formatAxisTime(ts) : "";
+                }}
                 tick={{ fontSize: 10, fill: "#718078" }}
                 axisLine={{ stroke: "#e2e8e4" }}
                 tickLine={false}
@@ -1165,18 +1200,20 @@ function ReferenceChart({ type, records = [] }) {
                 tick={{ fontSize: 10, fill: "#718078" }}
                 axisLine={false}
                 tickLine={false}
-                width={isEventType ? 52 : 44}
+                width={isEventType ? 54 : 42}
               />
               <Tooltip
-                labelFormatter={(ts) =>
-                  new Date(Number(ts)).toLocaleString([], {
+                labelFormatter={(idx) => {
+                  const ts = values[Number(idx)]?.timestamp;
+                  if (!ts) return "";
+                  return new Date(Number(ts)).toLocaleString([], {
                     month: "short",
                     day: "numeric",
                     hour: "numeric",
                     minute: "2-digit",
                     second: "2-digit",
-                  })
-                }
+                  });
+                }}
                 formatter={(val) => [config.formatVal(Number(val)), config.label]}
                 contentStyle={{
                   borderRadius: "10px",
@@ -1186,12 +1223,12 @@ function ReferenceChart({ type, records = [] }) {
                 }}
               />
               <Area
-                type={isEventType ? "stepAfter" : "monotone"}
+                type="monotone"
                 dataKey="value"
                 stroke={config.color}
                 strokeWidth={2.2}
                 fill={`url(#chart-grad-${type})`}
-                dot={values.length <= 24 ? { r: 3, fill: config.color, strokeWidth: 1.5, stroke: "#ffffff" } : false}
+                dot={values.length <= 16 ? { r: 2.5, fill: config.color, strokeWidth: 1.5, stroke: "#ffffff" } : false}
                 activeDot={{ r: 4.5, fill: config.color, stroke: "#ffffff", strokeWidth: 2 }}
                 isAnimationActive={false}
               />
@@ -1241,7 +1278,7 @@ const buildEnvironmentalEvents = (history = {}, thresholds = defaultSensorThresh
   const addTransitions = (type, classify, label, reading) => {
     let previous = null;
     (history[type] ?? []).forEach((record) => {
-      const value = getHistoryValue(type, record);
+      const value = getHistoryValue(type, record, thresholds);
       const classified = classify(value, thresholds);
       const computedStatus = ["Danger", "Heavy"].includes(classified)
         ? "DANGER"
@@ -1271,7 +1308,7 @@ const buildEnvironmentalEvents = (history = {}, thresholds = defaultSensorThresh
   };
 
   addTransitions("soil", soilClassification, "Soil moisture", (value, status) => `${value}% · ${status}`);
-  addTransitions("rain", rainClassification, "Rainfall", (value, status) => `${value} ADC · ${status}`);
+  addTransitions("rain", rainClassification, "Rainfall", (value, status) => `${value}% · ${status}`);
 
   ["tilt", "vibration"].forEach((type) => {
     let previouslyDetected = false;
@@ -1340,13 +1377,31 @@ function DeviceManagement({ monitoringSensorData = [], onSelectDevice, currentUs
 
 function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUser, hasPairedDevice = false, selectedDeviceId = "", onSelectDeviceId }) {
   const [selectedDevice, setSelectedDevice] = useState(null);
-  const [sensorConfig, setSensorConfig] = useState({ soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 301, rainTrigger: 601, rainEvacuation: 801, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800, sensitivity: "medium" });
+  const [sensorConfig, setSensorConfig] = useState(defaultSensorThresholds);
   useEffect(() => {
     if (!firebaseDatabase) return undefined;
     const configPath = selectedDeviceId ? `sensorConfig/${selectedDeviceId}` : "sensorConfig";
     return onValue(dbRef(firebaseDatabase, configPath), (snapshot) => {
       const value = snapshot.val() ?? {};
-      setSensorConfig({ soilAdvisory: Number(value.soil?.advisory ?? 60), soilWarning: Number(value.soil?.warning ?? 75), soilEvacuation: Number(value.soil?.evacuation ?? 90), rainAdvisory: Number(value.rain?.advisory ?? 301), rainTrigger: Number(value.rain?.warning ?? value.rain?.trigger ?? 601), rainEvacuation: Number(value.rain?.evacuation ?? 801), tiltAdvisory: Number(value.tilt?.advisory ?? 2), tiltWarning: Number(value.tilt?.warning ?? 5), tiltEvacuation: Number(value.tilt?.evacuation ?? 10), vibrationAdvisory: Number(value.vibration?.advisory ?? 300), vibrationWarning: Number(value.vibration?.warning ?? 600), vibrationEvacuation: Number(value.vibration?.evacuation ?? 800), sensitivity: value.sensitivity ?? "medium" });
+      setSensorConfig({
+        soilAdvisory: Number(value.soil?.advisory ?? defaultSensorThresholds.soilAdvisory),
+        soilWarning: Number(value.soil?.warning ?? defaultSensorThresholds.soilWarning),
+        soilEvacuation: Number(value.soil?.evacuation ?? defaultSensorThresholds.soilEvacuation),
+        soilDryRaw: hasNumericReading(value.soil?.dryRaw) ? Number(value.soil.dryRaw) : undefined,
+        soilWetRaw: hasNumericReading(value.soil?.wetRaw) ? Number(value.soil.wetRaw) : undefined,
+        rainAdvisory: normalizeRainThreshold(value.rain?.advisory, defaultSensorThresholds.rainAdvisory),
+        rainTrigger: normalizeRainThreshold(value.rain?.warning ?? value.rain?.trigger, defaultSensorThresholds.rainTrigger),
+        rainEvacuation: normalizeRainThreshold(value.rain?.evacuation, defaultSensorThresholds.rainEvacuation),
+        rainDryRaw: hasNumericReading(value.rain?.dryRaw) ? Number(value.rain.dryRaw) : defaultSensorThresholds.rainDryRaw,
+        rainWetRaw: hasNumericReading(value.rain?.wetRaw) ? Number(value.rain.wetRaw) : defaultSensorThresholds.rainWetRaw,
+        tiltAdvisory: Number(value.tilt?.advisory ?? defaultSensorThresholds.tiltAdvisory),
+        tiltWarning: Number(value.tilt?.warning ?? defaultSensorThresholds.tiltWarning),
+        tiltEvacuation: Number(value.tilt?.evacuation ?? defaultSensorThresholds.tiltEvacuation),
+        vibrationAdvisory: Number(value.vibration?.advisory ?? defaultSensorThresholds.vibrationAdvisory),
+        vibrationWarning: Number(value.vibration?.warning ?? defaultSensorThresholds.vibrationWarning),
+        vibrationEvacuation: Number(value.vibration?.evacuation ?? defaultSensorThresholds.vibrationEvacuation),
+        sensitivity: value.sensitivity ?? "medium",
+      });
     });
   }, [selectedDeviceId]);
   const [activeTimeRange, setActiveTimeRange] = useState("7D");
@@ -1407,7 +1462,7 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
 
         <div className="grid grid-cols-1 gap-4 pt-6 sm:grid-cols-2 lg:grid-cols-4">
           {["soil", "rain", "tilt", "vibration"].map((type) => (
-            <ReferenceChart key={type} type={type} records={historyForDisplay[type]} />
+            <ReferenceChart key={type} type={type} records={historyForDisplay[type]} thresholds={sensorConfig} />
           ))}
         </div>
 
@@ -1508,10 +1563,11 @@ function buildLiveAlertsFromSensors(liveSensors = {}, location = "Monitoring loc
   const calibratedSoil = getCalibratedSoilPercent(soil, thresholds);
   const hasSoilReading = calibratedSoil !== null;
   const soilMoisture = hasSoilReading ? calibratedSoil : 0;
-  const rainRaw = Number(rain.rawValue ?? 0);
+  const rainPercent = getCalibratedRainPercent(rain, thresholds);
+  const hasRainReading = rainPercent !== null;
   const rainLevel = String(rain.level ?? "DRY").toUpperCase();
   const soilTriggered = hasSoilReading && soilMoisture >= thresholds.soilWarning;
-  const rainTriggered = rainRaw >= thresholds.rainAdvisory || rainLevel !== "DRY";
+  const rainTriggered = (hasRainReading && rainPercent >= thresholds.rainAdvisory) || rainLevel !== "DRY";
   const tiltTriggered = getDetectionState(tilt, ["tiltDetected", "detected", "value", "level", "status"]);
   const vibrationTriggered = getDetectionState(vibration, ["vibrationDetected", "detected", "value", "level", "status"]);
 
@@ -1537,11 +1593,12 @@ function buildLiveAlertsFromSensors(liveSensors = {}, location = "Monitoring loc
   }
 
   if (rainTriggered) {
-    const isCritical = rainRaw >= thresholds.rainEvacuation;
+    const isCritical = hasRainReading && rainPercent >= thresholds.rainEvacuation;
+    const displayPct = hasRainReading ? `${rainPercent}%` : "Detected";
     alerts.push({
       id: "ALT-RAIN",
       title: isCritical ? "Heavy Rain Detected" : "Rain Detected",
-      description: `Rain sensor ${rainLevel === "DRY" ? "reported activity" : "is detecting rainfall"} at ${rainRaw} ADC.`,
+      description: `Rain sensor ${rainLevel === "DRY" ? "reported activity" : "is detecting rainfall"} at ${displayPct}.`,
       device: "slope-01",
       sensorType: "Rain Sensor",
       location,
@@ -1550,8 +1607,8 @@ function buildLiveAlertsFromSensors(liveSensors = {}, location = "Monitoring loc
       status: "New",
       date: new Date().toLocaleDateString(),
       time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
-      reading: `${rainRaw} ADC`,
-      threshold: `${thresholds.rainAdvisory} ADC`,
+      reading: displayPct,
+      threshold: `${thresholds.rainAdvisory}%`,
     });
   }
 
@@ -1613,9 +1670,9 @@ function buildLiveAlertsFromSensors(liveSensors = {}, location = "Monitoring loc
 }
 
 const sensitivityPresets = {
-  low: { soilAdvisory: 55, soilWarning: 85, soilEvacuation: 95, rainAdvisory: 501, rainTrigger: 801, rainWarning: 801, rainEvacuation: 1023, tiltAdvisory: 5, tiltWarning: 10, tiltEvacuation: 15, vibrationAdvisory: 600, vibrationWarning: 800, vibrationEvacuation: 1000 },
-  medium: { soilAdvisory: 45, soilWarning: 75, soilEvacuation: 85, rainAdvisory: 301, rainTrigger: 601, rainWarning: 601, rainEvacuation: 801, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800 },
-  high: { soilAdvisory: 30, soilWarning: 60, soilEvacuation: 70, rainAdvisory: 101, rainTrigger: 301, rainWarning: 301, rainEvacuation: 601, tiltAdvisory: 1, tiltWarning: 2, tiltEvacuation: 5, vibrationAdvisory: 100, vibrationWarning: 300, vibrationEvacuation: 600 },
+  low: { soilAdvisory: 55, soilWarning: 85, soilEvacuation: 95, rainAdvisory: 50, rainTrigger: 80, rainWarning: 80, rainEvacuation: 95, tiltAdvisory: 5, tiltWarning: 10, tiltEvacuation: 15, vibrationAdvisory: 600, vibrationWarning: 800, vibrationEvacuation: 1000 },
+  medium: { soilAdvisory: 45, soilWarning: 75, soilEvacuation: 85, rainAdvisory: 30, rainTrigger: 60, rainWarning: 60, rainEvacuation: 80, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800 },
+  high: { soilAdvisory: 30, soilWarning: 60, soilEvacuation: 70, rainAdvisory: 15, rainTrigger: 35, rainWarning: 35, rainEvacuation: 60, tiltAdvisory: 1, tiltWarning: 2, tiltEvacuation: 5, vibrationAdvisory: 100, vibrationWarning: 300, vibrationEvacuation: 600 },
 };
 
 function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDeviceId = "", liveSensors = {} }) {
@@ -1625,10 +1682,10 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
     soilEvacuation: 90,
     soilDryRaw: 4095,
     soilWetRaw: 1500,
-    rainAdvisory: 301,
-    rainTrigger: 601,
-    rainWarning: 601,
-    rainEvacuation: 801,
+    rainAdvisory: 30,
+    rainTrigger: 60,
+    rainWarning: 60,
+    rainEvacuation: 80,
     rainDryRaw: 0,
     rainWetRaw: 4095,
     tiltAdvisory: 2,
@@ -1661,17 +1718,17 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
     const configPath = settingsDeviceId ? `sensorConfig/${settingsDeviceId}` : "sensorConfig";
     return onValue(dbRef(firebaseDatabase, configPath), (snapshot) => {
       const value = snapshot.val() ?? {};
-      const rainWarn = Number(value.rain?.warning ?? value.rain?.trigger ?? defaults.rainWarning);
+      const rainWarn = normalizeRainThreshold(value.rain?.warning ?? value.rain?.trigger, defaults.rainWarning);
       setSettings({
         soilAdvisory: Number(value.soil?.advisory ?? defaults.soilAdvisory),
         soilWarning: Number(value.soil?.warning ?? defaults.soilWarning),
         soilEvacuation: Number(value.soil?.evacuation ?? defaults.soilEvacuation),
         soilDryRaw: Number(value.soil?.dryRaw ?? defaults.soilDryRaw),
         soilWetRaw: Number(value.soil?.wetRaw ?? defaults.soilWetRaw),
-        rainAdvisory: Number(value.rain?.advisory ?? defaults.rainAdvisory),
-        rainTrigger: Number(value.rain?.trigger ?? rainWarn),
+        rainAdvisory: normalizeRainThreshold(value.rain?.advisory, defaults.rainAdvisory),
+        rainTrigger: normalizeRainThreshold(value.rain?.trigger, rainWarn),
         rainWarning: rainWarn,
-        rainEvacuation: Number(value.rain?.evacuation ?? defaults.rainEvacuation),
+        rainEvacuation: normalizeRainThreshold(value.rain?.evacuation, defaults.rainEvacuation),
         rainDryRaw: Number(value.rain?.dryRaw ?? defaults.rainDryRaw),
         rainWetRaw: Number(value.rain?.wetRaw ?? defaults.rainWetRaw),
         tiltAdvisory: Number(value.tilt?.advisory ?? defaults.tiltAdvisory),
@@ -1748,7 +1805,7 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
     }
 
     const clamp = (val, min, max) => Math.max(min, Math.min(max, Number(val)));
-    const rainWarning = clamp(settings.rainWarning, 0, 4095);
+    const rainWarning = clamp(settings.rainWarning, 0, 100);
     setSaving(true);
     try {
       await set(dbRef(firebaseDatabase, settingsDeviceId ? `sensorConfig/${settingsDeviceId}` : "sensorConfig"), {
@@ -1760,10 +1817,10 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
           wetRaw: clamp(settings.soilWetRaw, 0, 4095),
         },
         rain: {
-          advisory: clamp(settings.rainAdvisory, 0, 4095),
+          advisory: clamp(settings.rainAdvisory, 0, 100),
           trigger: rainWarning,
           warning: rainWarning,
-          evacuation: clamp(settings.rainEvacuation, 0, 4095),
+          evacuation: clamp(settings.rainEvacuation, 0, 100),
           dryRaw: clamp(settings.rainDryRaw, 0, 4095),
           wetRaw: clamp(settings.rainWetRaw, 0, 4095),
         },
@@ -1824,20 +1881,22 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
       id: "rain",
       label: "Rainfall",
       icon: CloudRain,
-      unit: "ADC",
-      max: 4095,
-      help: "Set raw ADC thresholds for Light, Moderate, and Heavy rain, plus dry/wet calibration.",
+      unit: "%",
+      max: 100,
+      help: "Set wetness percentage thresholds and calibrate the dry/wet raw ADC endpoints.",
       fields: [
-        { key: "rainAdvisory", label: "Light / Caution (ADC)", tone: "caution" },
-        { key: "rainWarning", label: "Moderate / Warning (ADC)", tone: "warning" },
-        { key: "rainEvacuation", label: "Heavy / Danger (ADC)", tone: "danger" },
+        { key: "rainAdvisory", label: "Light / Caution (%)", tone: "caution" },
+        { key: "rainWarning", label: "Moderate / Warning (%)", tone: "warning" },
+        { key: "rainEvacuation", label: "Heavy / Danger (%)", tone: "danger" },
       ],
       sampleKey: "rainSampleCount",
       delayKey: "rainStabilitySeconds",
-      liveValue: hasNumericReading(liveSensors?.rain?.rawValue) ? Number(liveSensors.rain.rawValue) : null,
-      liveBadge: hasNumericReading(liveSensors?.rain?.rawValue)
-        ? `Live: ${liveSensors.rain.rawValue} ADC`
-        : "No live reading",
+      liveValue: null,
+      liveBadge: (() => {
+        const pct = getCalibratedRainPercent(liveSensors?.rain, { rainDryRaw: settings.rainDryRaw, rainWetRaw: settings.rainWetRaw });
+        if (pct === null) return "No live reading";
+        return `Live: ${pct}%${hasNumericReading(liveSensors?.rain?.rawValue) ? ` · Raw ADC: ${liveSensors.rain.rawValue}` : ""}`;
+      })(),
     },
     {
       id: "tilt",
@@ -2197,7 +2256,8 @@ const buildReadableLiveAlerts = (liveSensors = {}, location = "Monitoring locati
   const calibratedSoil = getCalibratedSoilPercent(soil, thresholds);
   const hasSoilReading = calibratedSoil !== null;
   const soilMoisture = hasSoilReading ? calibratedSoil : 0;
-  const rainValue = Number(rain.rawValue ?? 0);
+  const calibratedRain = getCalibratedRainPercent(rain, thresholds);
+  const rainValue = calibratedRain !== null ? calibratedRain : 0;
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "value", "level", "status"]);
   const vibrationDetected = getDetectionState(vibration, ["vibrationDetected", "detected", "value", "level", "status"]);
   const movementDetected = tiltDetected || vibrationDetected;
@@ -2206,7 +2266,7 @@ const buildReadableLiveAlerts = (liveSensors = {}, location = "Monitoring locati
 
   const addHistoryAlerts = (type, title, description, condition, recommended, reading, threshold, danger = false) => {
     (sensorHistory[type] ?? []).forEach((record, index) => {
-      const value = getHistoryValue(type, record);
+      const value = getHistoryValue(type, record, thresholds);
       const exceedsThreshold = type === "soil" ? value >= thresholds.soilAdvisory : type === "rain" ? value >= thresholds.rainTrigger : value === 1;
       if (!exceedsThreshold) return;
       const detectedAt = getHistoryTimestamp(record);
@@ -2215,7 +2275,7 @@ const buildReadableLiveAlerts = (liveSensors = {}, location = "Monitoring locati
   };
 
   addHistoryAlerts("soil", "Elevated Soil Moisture", (value) => `Historical sensor reading reached ${value}% and exceeded the normal range.`, (value) => value >= thresholds.soilWarning ? "High soil moisture" : "Elevated soil moisture", "Review the reading alongside rainfall and movement history.", (value) => `${value}%`, `${thresholds.soilAdvisory}%`, true);
-  addHistoryAlerts("rain", "Rainfall Exceeded Normal", (value) => `Historical rain sensor reading reached ${value} ADC and exceeded the normal range.`, (value) => value >= thresholds.rainEvacuation ? "Heavy rainfall" : "Moderate rainfall", "Review rainfall alongside soil moisture and movement history.", (value) => `${value} ADC`, `${thresholds.rainTrigger} ADC`);
+  addHistoryAlerts("rain", "Rainfall Exceeded Normal", (value) => `Historical rain sensor reading reached ${value}% and exceeded the normal range.`, (value) => value >= thresholds.rainEvacuation ? "Heavy rainfall" : "Moderate rainfall", "Review rainfall alongside soil moisture and movement history.", (value) => `${value}%`, `${thresholds.rainTrigger}%`);
   addHistoryAlerts("tilt", "Possible Slope Movement", () => "The historical tilt sensor record detected a change in slope position.", () => "Movement detected", "Compare this event with rainfall and soil moisture readings.", () => "Detected", "No movement");
   addHistoryAlerts("vibration", "Ground Vibration Detected", () => "The historical vibration sensor record detected ground movement.", () => "Vibration detected", "Review the monitored area if vibration persists.", () => "Detected", "No movement");
 
@@ -5157,7 +5217,9 @@ export default function Home() {
         soilAdvisory: Number(value.soil?.advisory ?? defaultSensorThresholds.soilAdvisory), soilWarning: Number(value.soil?.warning ?? defaultSensorThresholds.soilWarning), soilEvacuation: Number(value.soil?.evacuation ?? defaultSensorThresholds.soilEvacuation),
         soilDryRaw: hasNumericReading(value.soil?.dryRaw) ? Number(value.soil.dryRaw) : undefined,
         soilWetRaw: hasNumericReading(value.soil?.wetRaw) ? Number(value.soil.wetRaw) : undefined,
-        rainAdvisory: Number(value.rain?.advisory ?? defaultSensorThresholds.rainAdvisory), rainTrigger: Number(value.rain?.trigger ?? value.rain?.warning ?? defaultSensorThresholds.rainTrigger), rainEvacuation: Number(value.rain?.evacuation ?? defaultSensorThresholds.rainEvacuation),
+        rainAdvisory: normalizeRainThreshold(value.rain?.advisory, defaultSensorThresholds.rainAdvisory), rainTrigger: normalizeRainThreshold(value.rain?.trigger ?? value.rain?.warning, defaultSensorThresholds.rainTrigger), rainEvacuation: normalizeRainThreshold(value.rain?.evacuation, defaultSensorThresholds.rainEvacuation),
+        rainDryRaw: hasNumericReading(value.rain?.dryRaw) ? Number(value.rain.dryRaw) : defaultSensorThresholds.rainDryRaw,
+        rainWetRaw: hasNumericReading(value.rain?.wetRaw) ? Number(value.rain.wetRaw) : defaultSensorThresholds.rainWetRaw,
         tiltAdvisory: Number(value.tilt?.advisory ?? defaultSensorThresholds.tiltAdvisory), tiltWarning: Number(value.tilt?.warning ?? defaultSensorThresholds.tiltWarning), tiltEvacuation: Number(value.tilt?.evacuation ?? defaultSensorThresholds.tiltEvacuation),
         vibrationAdvisory: Number(value.vibration?.advisory ?? defaultSensorThresholds.vibrationAdvisory), vibrationWarning: Number(value.vibration?.warning ?? defaultSensorThresholds.vibrationWarning), vibrationEvacuation: Number(value.vibration?.evacuation ?? defaultSensorThresholds.vibrationEvacuation),
       });
@@ -5331,18 +5393,20 @@ export default function Home() {
           };
         }
       }
+      const liveRainPct = getCalibratedRainPercent(nextSensors.rain, sensorThresholds);
       if (
         Object.keys(nextSensors.rain).length > 0 &&
-        (Number(nextSensors.rain.rawValue) >= sensorThresholds.rainAdvisory || String(nextSensors.rain.level).toLowerCase() !== "dry")
+        ((liveRainPct !== null && liveRainPct >= sensorThresholds.rainAdvisory) || String(nextSensors.rain.level).toLowerCase() !== "dry")
       ) {
         const ts = nextSensors.rain.updatedAt || Date.now();
-        const sig = `${selectedDeviceId}|${nextSensors.rain.rawValue}|${ts}`;
+        const sig = `${selectedDeviceId}|${liveRainPct ?? nextSensors.rain.rawValue}|${ts}`;
         if (lastLiveHistorySignatureRef.current.rain !== sig) {
           lastLiveHistorySignatureRef.current.rain = sig;
           liveEntriesToAppend.rain = {
             deviceId: selectedDeviceId,
             timestamp: ts,
             rawValue: Number(nextSensors.rain.rawValue ?? 0),
+            rainPercent: liveRainPct ?? undefined,
             level: nextSensors.rain.level,
           };
         }
@@ -5382,7 +5446,8 @@ export default function Home() {
 
       const calibratedSoilPercent = getCalibratedSoilPercent(nextSensors.soil, sensorThresholds);
       const soilTriggered = Object.keys(nextSensors.soil).length > 0 && calibratedSoilPercent !== null && calibratedSoilPercent >= sensorThresholds.soilWarning;
-      const rainTriggered = Object.keys(nextSensors.rain).length > 0 && (Number(nextSensors.rain.rawValue) >= sensorThresholds.rainAdvisory || String(nextSensors.rain.level).toLowerCase() !== "dry");
+      const calibratedRainPercent = getCalibratedRainPercent(nextSensors.rain, sensorThresholds);
+      const rainTriggered = Object.keys(nextSensors.rain).length > 0 && ((calibratedRainPercent !== null && calibratedRainPercent >= sensorThresholds.rainAdvisory) || String(nextSensors.rain.level).toLowerCase() !== "dry");
       const tiltTriggered = Boolean(nextSensors.tilt.tiltDetected);
       const vibrationTriggered = Boolean(nextSensors.vibration.vibrationDetected);
       const alertCount = (soilTriggered ? 1 : 0) + (rainTriggered ? 1 : 0) + (tiltTriggered ? 1 : 0) + (vibrationTriggered ? 1 : 0);
@@ -5393,7 +5458,7 @@ export default function Home() {
         alertMessage.push(`Soil moisture alert: ${calibratedSoilPercent}%`);
       }
       if (rainTriggered) {
-        alertMessage.push(`Rain sensor detected: ${nextSensors.rain.rawValue} ADC`);
+        alertMessage.push(`Rain sensor detected: ${calibratedRainPercent !== null ? `${calibratedRainPercent}%` : `${nextSensors.rain.rawValue} ADC`}`);
       }
       if (tiltTriggered) {
         alertMessage.push("Tilt sensor detected movement");
