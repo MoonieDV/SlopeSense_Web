@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   confirmPasswordReset,
@@ -1796,15 +1796,15 @@ function IncidentReportsPage({ highlightedReportId, setHighlightedReportId }) {
     });
   }, [userMap]);
 
-  const incidentTypes = useMemo(() => [...new Set(reports.map((report) => report.type))].sort(), [reports]);
-  const filteredReports = useMemo(() => reports.filter((report) => {
+  const incidentTypes = [...new Set(reports.map((report) => report.type))].sort();
+  const filteredReports = reports.filter((report) => {
     const query = searchTerm.trim().toLowerCase();
     const matchesSearch = !query || [report.type, report.description, report.location, report.reporter]
       .some((value) => String(value).toLowerCase().includes(query));
     return matchesSearch
       && (statusFilter === "All" || report.status === statusFilter)
       && (typeFilter === "All" || report.type === typeFilter);
-  }), [reports, searchTerm, statusFilter, typeFilter]);
+  });
 
   const totalPages = Math.max(1, Math.ceil(filteredReports.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -2023,7 +2023,7 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
     setSavedTitles((prev) => prev.filter((item) => item !== titleToRemove));
   }, []);
 
-  const typeTitleSuggestions = useMemo(() => {
+  const typeTitleSuggestions = (() => {
     const typeDefault = announcementTypeMeta[form.type]?.defaultTitle;
     const items = [
       ...(typeDefault ? [typeDefault] : []),
@@ -2034,7 +2034,7 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
     if (!query) return [...new Set(items)].slice(0, 6);
 
     return [...new Set(items.filter((item) => item.toLowerCase().includes(query)))].slice(0, 6);
-  }, [form.type, form.title, savedTitles]);
+  })();
 
   const handleTypeChange = useCallback((nextType) => {
     const nextDefaultTitle = announcementTypeMeta[nextType]?.defaultTitle || "";
@@ -2175,7 +2175,7 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
     { label: "Archived", value: String(visibleAnnouncements.filter((row) => row.status === "Archived").length), sub: "No longer visible", icon: Archive, color: "text-[#718078]", bg: "bg-[#f4f7f5]" },
   ];
 
-  const filteredAnnouncements = useMemo(() => visibleAnnouncements.filter((row) => {
+  const filteredAnnouncements = visibleAnnouncements.filter((row) => {
     const query = searchTerm.trim().toLowerCase();
     const matchesSearch =
       !query ||
@@ -2209,7 +2209,7 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
     }
 
     return matchesSearch && matchesStatus && matchesType && matchesPriority && matchesDate;
-  }), [visibleAnnouncements, searchTerm, statusFilter, typeFilter, priorityFilter, dateRangeFilter, customDateStart, customDateEnd]);
+  });
 
   const totalPages = Math.max(1, Math.ceil(filteredAnnouncements.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -3214,7 +3214,7 @@ function SearchableLocationInput({
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
 
-  const filteredOptions = useMemo(() => {
+  const filteredOptions = (() => {
     const rawQuery = String(value || "").trim().toLowerCase();
     const normalizedQuery = normalizeLocationQuery(value);
     if (!rawQuery) return options.slice(0, 60);
@@ -3234,7 +3234,7 @@ function SearchableLocationInput({
       }
     }
     return [...startsWith, ...contains].slice(0, 60);
-  }, [options, value]);
+  })();
 
   useEffect(() => {
     setActiveIndex(0);
