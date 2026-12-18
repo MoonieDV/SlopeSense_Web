@@ -166,17 +166,29 @@ const getThresholdState = (value, advisory, warning, evacuation) => value >= eva
 const getRainState = (value, thresholds) => getThresholdState(value, thresholds.rainAdvisory, thresholds.rainTrigger, thresholds.rainEvacuation);
 const getRainLabel = (state) => ({ NORMAL: "Dry", CAUTION: "Light rain", WARNING: "Moderate rain", DANGER: "Heavy rain" }[state] ?? "Dry");
 
+const hasNumericReading = (value) =>
+  value !== undefined && value !== null && value !== "" && Number.isFinite(Number(value));
+
+const formatSensorUpdateTime = (sensor = {}) => {
+  const timestamp = getSensorTimestamp(sensor) || Number(sensor.lastSeenAt);
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return "Last update unavailable";
+  return new Date(timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+};
+
 const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds) => {
   const soil = liveSensors.soil ?? {};
   const rain = liveSensors.rain ?? {};
   const tilt = liveSensors.tilt ?? {};
   const vibration = liveSensors.vibration ?? {};
-  const soilMoisture = Number(soil.moisturePercent ?? 33);
+  const hasSoilReading = hasNumericReading(soil.moisturePercent);
+  const soilMoisture = hasSoilReading ? Number(soil.moisturePercent) : null;
   const rainADC = Number(rain.rawValue ?? rain.rainRawValue ?? rain.value ?? 0);
   const soilDanger = Math.min(100, thresholds.soilWarning + 10);
-  const soilState = getThresholdState(soilMoisture, Math.max(0, thresholds.soilWarning - 30), thresholds.soilWarning, soilDanger);
+  const soilState = hasSoilReading
+    ? getThresholdState(soilMoisture, Math.max(0, thresholds.soilWarning - 30), thresholds.soilWarning, soilDanger)
+    : "OFFLINE";
   const rainState = getRainState(rainADC, thresholds);
-  const soilWarning = soilState !== "NORMAL";
+  const soilWarning = hasSoilReading && soilState !== "NORMAL";
   const rainWarning = rainState !== "NORMAL";
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "level", "value", "status"]);
   const vibrationDetected = getDetectionState(vibration, ["vibrationDetected", "detected", "level", "value", "status"]);
@@ -184,7 +196,7 @@ const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds)
   // card should indicate caution rather than escalate the label to danger.
   const tiltState = tiltDetected ? "CAUTION" : "NORMAL";
   const vibrationState = vibrationDetected ? "CAUTION" : "NORMAL";
-  const soilOffline = isSensorOffline(soil);
+  const soilOffline = isSensorOffline(soil) || !hasSoilReading;
   const rainOffline = isSensorOffline(rain);
   const tiltOffline = isSensorOffline(tilt);
   const vibrationOffline = isSensorOffline(vibration);
@@ -199,6 +211,7 @@ const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds)
       state: soilOffline ? "OFFLINE" : soilState,
       tone: soilOffline ? "neutral" : "green",
       trend: soilOffline ? "No data" : soilWarning ? "Increasing" : "Stable",
+      updated: soilOffline ? "Last update unavailable" : formatSensorUpdateTime(soil),
       icon: Droplet,
     },
     {
@@ -210,6 +223,7 @@ const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds)
       detail: rainOffline ? "Reading unavailable" : "Raw sensor reading (ADC)",
       state: rainOffline ? "OFFLINE" : rainState,
       tone: rainOffline ? "neutral" : "green",
+      updated: rainOffline ? "Last update unavailable" : formatSensorUpdateTime(rain),
       icon: CloudRain,
     },
     {
@@ -220,6 +234,7 @@ const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds)
       detail: tiltOffline ? "Reading unavailable" : tiltDetected ? "Movement requires attention" : "No tilt detected",
       state: tiltOffline ? "OFFLINE" : tiltState,
       tone: tiltOffline ? "neutral" : "green",
+      updated: tiltOffline ? "Last update unavailable" : formatSensorUpdateTime(tilt),
       icon: TriangleAlert,
     },
     {
@@ -230,6 +245,7 @@ const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds)
       detail: vibrationOffline ? "Reading unavailable" : vibrationDetected ? "Movement requires attention" : "No vibration detected",
       state: vibrationOffline ? "OFFLINE" : vibrationState,
       tone: vibrationOffline ? "neutral" : "green",
+      updated: vibrationOffline ? "Last update unavailable" : formatSensorUpdateTime(vibration),
       icon: Activity,
     },
   ];
@@ -240,18 +256,21 @@ const buildMonitoringSensorData = (liveSensors = {}, thresholds = defaultSensorT
   const rain = liveSensors.rain ?? {};
   const tilt = liveSensors.tilt ?? {};
   const vibration = liveSensors.vibration ?? {};
-  const soilMoisture = Number(soil.moisturePercent ?? 33);
+  const hasSoilReading = hasNumericReading(soil.moisturePercent);
+  const soilMoisture = hasSoilReading ? Number(soil.moisturePercent) : null;
   const rainADC = Number(rain.rawValue ?? rain.rainRawValue ?? rain.value ?? 0);
   const soilDanger = Math.min(100, thresholds.soilWarning + 10);
-  const soilState = getThresholdState(soilMoisture, Math.max(0, thresholds.soilWarning - 30), thresholds.soilWarning, soilDanger);
+  const soilState = hasSoilReading
+    ? getThresholdState(soilMoisture, Math.max(0, thresholds.soilWarning - 30), thresholds.soilWarning, soilDanger)
+    : "OFFLINE";
   const rainState = getRainState(rainADC, thresholds);
-  const soilWarning = soilState !== "NORMAL";
+  const soilWarning = hasSoilReading && soilState !== "NORMAL";
   const rainWarning = rainState !== "NORMAL";
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "level", "value", "status"]);
   const vibrationDetected = getDetectionState(vibration, ["vibrationDetected", "detected", "level", "value", "status"]);
   const tiltState = tiltDetected ? "CAUTION" : "NORMAL";
   const vibrationState = vibrationDetected ? "CAUTION" : "NORMAL";
-  const soilOffline = isSensorOffline(soil);
+  const soilOffline = isSensorOffline(soil) || !hasSoilReading;
   const rainOffline = isSensorOffline(rain);
   const tiltOffline = isSensorOffline(tilt);
   const vibrationOffline = isSensorOffline(vibration);
@@ -265,7 +284,7 @@ const buildMonitoringSensorData = (liveSensors = {}, thresholds = defaultSensorT
       detail: soilOffline ? "Reading unavailable" : soilWarning ? "High moisture level" : "Current moisture level",
       state: soilOffline ? "OFFLINE" : soilState,
       tone: soilOffline ? "neutral" : "green",
-      updated: soilOffline ? "Unavailable" : new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }),
+      updated: soilOffline ? "Unavailable" : formatSensorUpdateTime(soil),
     },
     {
       id: "rain",
@@ -275,7 +294,7 @@ const buildMonitoringSensorData = (liveSensors = {}, thresholds = defaultSensorT
       detail: rainOffline ? "Reading unavailable" : `${getRainLabel(rainState)} (ADC)`,
       state: rainOffline ? "OFFLINE" : rainState,
       tone: rainOffline ? "neutral" : "green",
-      updated: rainOffline ? "Unavailable" : new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }),
+      updated: rainOffline ? "Unavailable" : formatSensorUpdateTime(rain),
     },
     {
       id: "tilt",
@@ -285,7 +304,7 @@ const buildMonitoringSensorData = (liveSensors = {}, thresholds = defaultSensorT
       detail: tiltOffline ? "Reading unavailable" : tiltDetected ? "Movement requires attention" : "No tilt detected",
       state: tiltOffline ? "OFFLINE" : tiltState,
       tone: tiltOffline ? "neutral" : "green",
-      updated: tiltOffline ? "Unavailable" : new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }),
+      updated: tiltOffline ? "Unavailable" : formatSensorUpdateTime(tilt),
     },
     {
       id: "vibration",
@@ -295,7 +314,7 @@ const buildMonitoringSensorData = (liveSensors = {}, thresholds = defaultSensorT
       detail: vibrationOffline ? "Reading unavailable" : vibrationDetected ? "Movement requires attention" : "No vibration detected",
       state: vibrationOffline ? "OFFLINE" : vibrationState,
       tone: vibrationOffline ? "neutral" : "green",
-      updated: vibrationOffline ? "Unavailable" : new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }),
+      updated: vibrationOffline ? "Unavailable" : formatSensorUpdateTime(vibration),
     },
   ];
 };
@@ -305,23 +324,25 @@ const buildRecentReadings = (liveSensors = {}) => {
   const rain = liveSensors.rain ?? {};
   const tilt = liveSensors.tilt ?? {};
   const vibration = liveSensors.vibration ?? {};
-  const soilMoisture = Number(soil.moisturePercent ?? 0);
+  const hasSoilReading = hasNumericReading(soil.moisturePercent);
+  const soilMoisture = hasSoilReading ? Number(soil.moisturePercent) : null;
   const rainADC = Number(rain.rawValue ?? rain.rainRawValue ?? rain.value ?? 0);
   const rainWarning = Number(rainADC) > 0 || String(rain.level ?? "").toLowerCase() !== "dry";
-  const soilWarning = soilMoisture >= 70;
+  const soilWarning = hasSoilReading && soilMoisture >= 70;
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "value", "level", "status"]);
   const vibrationDetected = getDetectionState(vibration, ["vibrationDetected", "detected", "value", "level", "status"]);
   const formatObservedTime = (sensor) => sensor.receivedAt
     ? new Date(sensor.receivedAt).toLocaleString([], { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" })
     : "Unavailable";
+  const soilOffline = isSensorOffline(soil) || !hasSoilReading;
 
   return [
     {
       time: formatObservedTime(soil),
       sensor: "Soil Moisture",
-      reading: isSensorOffline(soil) ? "—" : `${soilMoisture}%`,
-      status: isSensorOffline(soil) ? "Reading unavailable" : soilWarning ? "Above threshold" : "Within threshold",
-      condition: isSensorOffline(soil) ? "OFFLINE" : soilWarning ? "WARNING" : "NORMAL",
+      reading: soilOffline ? "—" : `${soilMoisture}%`,
+      status: soilOffline ? "Reading unavailable" : soilWarning ? "Above threshold" : "Within threshold",
+      condition: soilOffline ? "OFFLINE" : soilWarning ? "WARNING" : "NORMAL",
     },
     {
       time: formatObservedTime(rain),
@@ -547,7 +568,7 @@ function SensorCard({ sensor }) {
         ) : (
           <span />
         )}
-        <span className="font-medium text-[#718078]">{sensor.state === "OFFLINE" ? "Last update unavailable" : "10:42 AM"}</span>
+        <span className="font-medium text-[#718078]">{sensor.state === "OFFLINE" ? "Last update unavailable" : (sensor.updated || "Last update unavailable")}</span>
       </div>
     </div>
   );
@@ -1127,8 +1148,16 @@ function ReferenceChart({ type, records = [] }) {
               })}
             </svg>
             <div className="mt-1 flex justify-between text-[10px] text-[#718078]">
-              <span>{new Date(start).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
-              <span>{new Date(end).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
+              <span>
+                {span > 24 * 60 * 60 * 1000
+                  ? new Date(start).toLocaleDateString([], { month: "short", day: "numeric" })
+                  : new Date(start).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+              </span>
+              <span>
+                {span > 24 * 60 * 60 * 1000
+                  ? new Date(end).toLocaleDateString([], { month: "short", day: "numeric" })
+                  : new Date(end).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+              </span>
             </div>
           </div>
         </div>
@@ -1200,32 +1229,6 @@ const buildEnvironmentalEvents = (history = {}, thresholds = defaultSensorThresh
 
   return events.filter((event) => event.timestamp > 0).sort((a, b) => b.timestamp - a.timestamp);
 };
-
-const buildFallbackHistory = (type, rangeDuration, now = Date.now()) => {
-  const pointCount = 12;
-  const timestamps = Array.from({ length: pointCount }, (_, index) => now - ((pointCount - 1 - index) / (pointCount - 1)) * rangeDuration);
-  const rangeHours = rangeDuration / (60 * 60 * 1000);
-  const profiles = rangeHours <= 1
-    ? { soil: [47, 48, 50, 49, 52, 54, 53, 55, 54, 57, 56, 58], rain: [18, 24, 31, 28, 45, 62, 48, 76, 58, 42, 37, 51], tilt: [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], vibration: [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0] }
-    : rangeHours <= 6
-      ? { soil: [44, 45, 46, 48, 47, 49, 51, 50, 52, 54, 53, 55], rain: [12, 16, 22, 38, 70, 112, 145, 126, 94, 58, 42, 30], tilt: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], vibration: [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0] }
-      : rangeHours <= 24
-        ? { soil: [41, 42, 43, 44, 46, 45, 47, 49, 48, 50, 52, 53], rain: [8, 12, 20, 35, 80, 155, 230, 180, 112, 62, 30, 18], tilt: [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0], vibration: [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0] }
-        : { soil: [38, 39, 40, 42, 41, 43, 45, 44, 47, 49, 50, 52], rain: [5, 18, 42, 95, 180, 420, 260, 120, 55, 210, 330, 145], tilt: [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], vibration: [0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0] };
-  const values = profiles[type];
-  return timestamps.map((timestamp, index) => ({
-    timestamp,
-    ...(type === "soil" ? { moisturePercent: values[index] } : {}),
-    ...(type === "rain" ? { rawValue: values[index] } : {}),
-    ...(type === "tilt" ? { tiltDetected: Boolean(values[index]) } : {}),
-    ...(type === "vibration" ? { vibrationDetected: Boolean(values[index]) } : {}),
-  }));
-};
-
-const buildFallbackEnvironmentalEvents = (now = Date.now()) => [
-  { timestamp: now - 45 * 60 * 1000, event: "Soil moisture is stable", reading: "52% · Normal", status: "NORMAL", isFallback: true },
-  { timestamp: now - 2 * 60 * 60 * 1000, event: "Rainfall is light", reading: "138 ADC · Light", status: "NORMAL", isFallback: true },
-];
 
 function DeviceManagement({ monitoringSensorData = [], onSelectDevice, currentUser }) {
   const [devices, setDevices] = useState({});
@@ -1403,20 +1406,17 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
       setSensorConfig({ soilAdvisory: Number(value.soil?.advisory ?? 60), soilWarning: Number(value.soil?.warning ?? 75), soilEvacuation: Number(value.soil?.evacuation ?? 90), rainAdvisory: Number(value.rain?.advisory ?? 301), rainTrigger: Number(value.rain?.warning ?? value.rain?.trigger ?? 601), rainEvacuation: Number(value.rain?.evacuation ?? 801), tiltAdvisory: Number(value.tilt?.advisory ?? 2), tiltWarning: Number(value.tilt?.warning ?? 5), tiltEvacuation: Number(value.tilt?.evacuation ?? 10), vibrationAdvisory: Number(value.vibration?.advisory ?? 300), vibrationWarning: Number(value.vibration?.warning ?? 600), vibrationEvacuation: Number(value.vibration?.evacuation ?? 800), sensitivity: value.sensitivity ?? "medium" });
     });
   }, [selectedDeviceId]);
-  const [activeTimeRange, setActiveTimeRange] = useState("24H");
+  const [activeTimeRange, setActiveTimeRange] = useState("7D");
   const [environmentHistoryPage, setEnvironmentHistoryPage] = useState(1);
   const environmentHistoryPageSize = 8;
-  const rangeMilliseconds = { "1H": 60 * 60 * 1000, "6H": 6 * 60 * 60 * 1000, "24H": 24 * 60 * 60 * 1000, "7D": 7 * 24 * 60 * 60 * 1000 };
-  const cutoff = Date.now() - rangeMilliseconds[activeTimeRange];
+  const dayMs = 24 * 60 * 60 * 1000;
+  const rangeMilliseconds = { "1D": 1 * dayMs, "7D": 7 * dayMs, "14D": 14 * dayMs, "30D": 30 * dayMs, ALL: null };
+  const selectedRangeMs = rangeMilliseconds[activeTimeRange];
+  const cutoff = selectedRangeMs ? Date.now() - selectedRangeMs : 0;
   const filteredHistory = Object.fromEntries(
     Object.keys(historyTypeAliases).map((type) => [type, (sensorHistory[type] ?? []).filter((record) => getHistoryTimestamp(record) >= cutoff)])
   );
-  const historyForDisplay = Object.fromEntries(
-    Object.keys(historyTypeAliases).map((type) => [
-      type,
-      filteredHistory[type].length > 0 ? filteredHistory[type] : buildFallbackHistory(type, rangeMilliseconds[activeTimeRange]),
-    ])
-  );
+  const historyForDisplay = filteredHistory;
   const storedEnvironmentalEvents = buildEnvironmentalEvents(sensorHistory, sensorConfig);
   const environmentalEvents = !hasPairedDevice ? [] : storedEnvironmentalEvents;
   const environmentHistoryPageCount = Math.max(1, Math.ceil(environmentalEvents.length / environmentHistoryPageSize));
@@ -1449,9 +1449,9 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
           </div>
 
           <div className="flex items-center gap-1.5 rounded-lg border border-[#dfe7e1] bg-white p-1">
-            {["1H", "6H", "24H", "7D"].map((range) => (
+            {["1D", "7D", "14D", "30D", "ALL"].map((range) => (
               <button key={range} onClick={() => setActiveTimeRange(range)} className={`rounded-md px-3 py-1.5 text-xs font-bold transition ${activeTimeRange === range ? "bg-[#006b37] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f3f7f4]"}`}>
-                {range}
+                {range === "ALL" ? "All" : range}
               </button>
             ))}
           </div>
@@ -1552,7 +1552,7 @@ function MiniChart({ title, color, values, value }) {
   return <div><div className="flex items-start justify-between gap-2"><div><div className="text-[0.63rem] font-extrabold uppercase text-[#53635a]">{title}</div><div className="mt-1 text-[0.58rem] text-[#9aa39e]">Last 24 hours</div></div><div className="text-[0.72rem] font-extrabold" style={{ color }}>{value}</div></div><div className="mt-4 flex h-[100px] items-end gap-1 border-b border-l border-[#e5ebe6] px-2 pb-0 pt-3">{values.map((height, index) => <div key={index} className="flex-1 rounded-t-sm opacity-85" style={{ height: `${height}%`, backgroundColor: color }} />)}</div><div className="mt-2 flex justify-between text-[0.52rem] text-[#a3aca7]"><span>10:00 AM</span><span>4:00 PM</span><span>4:00 AM</span></div></div>;
 }
 
-function buildLiveAlertsFromSensors(liveSensors = {}) {
+function buildLiveAlertsFromSensors(liveSensors = {}, location = "Monitoring location unavailable") {
   if (!Object.values(liveSensors).some((sensor) => sensor && Object.keys(sensor).length > 0)) {
     return [];
   }
@@ -1561,10 +1561,11 @@ function buildLiveAlertsFromSensors(liveSensors = {}) {
   const rain = liveSensors.rain ?? {};
   const tilt = liveSensors.tilt ?? {};
   const vibration = liveSensors.vibration ?? {};
-  const soilMoisture = Number(soil.moisturePercent ?? 0);
+  const hasSoilReading = hasNumericReading(soil.moisturePercent);
+  const soilMoisture = hasSoilReading ? Number(soil.moisturePercent) : 0;
   const rainRaw = Number(rain.rawValue ?? 0);
   const rainLevel = String(rain.level ?? "DRY").toUpperCase();
-  const soilTriggered = soilMoisture >= 70;
+  const soilTriggered = hasSoilReading && soilMoisture >= 70;
   const rainTriggered = rainRaw > 0 || rainLevel !== "DRY";
   const tiltTriggered = getDetectionState(tilt, ["tiltDetected", "detected", "value", "level", "status"]);
   const vibrationTriggered = getDetectionState(vibration, ["vibrationDetected", "detected", "value", "level", "status"]);
@@ -1578,7 +1579,7 @@ function buildLiveAlertsFromSensors(liveSensors = {}) {
       description: `Soil moisture reached ${soilMoisture}% and exceeds the critical threshold.`,
       device: "soilSensor",
       sensorType: "Soil Moisture Sensor",
-      location: "Barangay Malinao",
+      location,
       subLocation: "Slope monitoring area",
       severity: "CRITICAL",
       status: "New",
@@ -1596,7 +1597,7 @@ function buildLiveAlertsFromSensors(liveSensors = {}) {
       description: `Rain sensor ${rainLevel === "DRY" ? "reported activity" : "is detecting rainfall"} at ${rainRaw} ADC.`,
       device: "slope-01",
       sensorType: "Rain Sensor",
-      location: "Barangay Malinao",
+      location,
       subLocation: "Slope monitoring area",
       severity: "CRITICAL",
       status: "New",
@@ -1614,7 +1615,7 @@ function buildLiveAlertsFromSensors(liveSensors = {}) {
       description: "The tilt sensor detected a change in slope position.",
       device: "tiltSensor",
       sensorType: "Tilt Sensor",
-      location: "Barangay Malinao",
+      location,
       subLocation: "Slope monitoring area",
       severity: "CRITICAL",
       status: "New",
@@ -1632,7 +1633,7 @@ function buildLiveAlertsFromSensors(liveSensors = {}) {
       description: "The vibration sensor detected ground movement.",
       device: "vibrationSensor",
       sensorType: "Vibration Sensor",
-      location: "Barangay Malinao",
+      location,
       subLocation: "Slope monitoring area",
       severity: "CRITICAL",
       status: "New",
@@ -1650,7 +1651,7 @@ function buildLiveAlertsFromSensors(liveSensors = {}) {
       description: "Current Firebase sensor readings are normal. No moisture or rainfall alert is active.",
       device: "System",
       sensorType: "Auto Monitor",
-      location: "Barangay Malinao",
+      location,
       subLocation: "Slope monitoring area",
       severity: "INFO",
       status: "Resolved",
@@ -4337,8 +4338,8 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
   const accountId = currentUser?.uid ? `BDRRMC-ADMIN-${currentUser.uid.slice(0, 8).toUpperCase()}` : "BDRRMC-ADMIN-";
   const formatAccountDate = (value) => value ? new Date(value).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }) : "Not available";
   const activityRows = [
-    currentUser?.metadata?.lastSignInTime && [formatAccountDate(currentUser.metadata.lastSignInTime), "Login", "Successful login", "Unavailable"],
-    profile.updatedAt && [formatAccountDate(profile.updatedAt), "Updated Profile", "Profile information updated", "Unavailable"],
+    currentUser?.metadata?.lastSignInTime && [formatAccountDate(currentUser.metadata.lastSignInTime), "Login", "Successful login"],
+    profile.updatedAt && [formatAccountDate(profile.updatedAt), "Updated Profile", "Profile information updated"],
   ].filter(Boolean);
 
   const handleProfileFieldChange = (field) => (event) => {
@@ -4349,6 +4350,9 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
     setSavingProfile(true);
     try {
       const displayName = profile.fullName?.trim() || "BDRRMC Admin";
+      const office = profile.office?.trim() || "";
+      const barangay = profile.barangay?.trim() || "";
+      const city = profile.city?.trim() || "";
       const user = currentUser || firebaseAuth?.currentUser;
 
       if (!user?.uid || !firebaseDatabase) {
@@ -4358,11 +4362,14 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
       await update(dbRef(firebaseDatabase, `users/${user.uid}`), {
         displayName,
         phone: profile.phone?.trim() || "",
+        office,
+        barangay,
+        city,
         updatedAt: new Date().toISOString(),
       });
       await updateProfile(user, { displayName });
 
-      setProfile((previous) => ({ ...previous, fullName: displayName }));
+      setProfile((previous) => ({ ...previous, fullName: displayName, office, barangay, city }));
       setSavingProfile(false);
       setIsEditing(false);
       toast.success("Profile updated", {
@@ -4475,9 +4482,9 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
             <dt className="font-medium text-[#64748b]">Office / Position</dt>
             <dd className="font-bold text-[#1e293b]">{profile.office}</dd>
             <dt className="font-medium text-[#64748b]">Barangay</dt>
-            <dd className="font-bold text-[#1e293b]">{profile.barangay}</dd>
+            <dd className="font-bold text-[#1e293b]">{profile.barangay || "Not set"}</dd>
             <dt className="font-medium text-[#64748b]">Municipality / City</dt>
-            <dd className="font-bold text-[#1e293b]">{profile.city}</dd>
+            <dd className="font-bold text-[#1e293b]">{profile.city || "Not set"}</dd>
             <dt className="font-medium text-[#64748b]">Member Since</dt>
             <dd className="font-bold text-[#1e293b]">{formatAccountDate(profile.memberSince)}</dd>
             <dt className="font-medium text-[#64748b]">Last Login</dt>
@@ -4570,7 +4577,7 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
               <p className="mt-1 text-xs text-[#64748b]">Update your password and manage account security.</p>
             </div>
             <div className="space-y-3.5 text-xs">
-              <div className="flex items-center justify-between border-b border-[#f1f5f9] pb-3">
+              <div className="flex items-center justify-between">
                 <span className="font-bold text-[#334155]">Password</span>
                 <span className="font-mono text-[#64748b]">••••••••</span>
                 <button
@@ -4579,22 +4586,6 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
                   className="rounded-lg border border-[#dfe7e1] bg-white px-3 py-1.5 text-xs font-bold text-[#334155] hover:bg-slate-50 transition"
                 >
                   Change Password
-                </button>
-              </div>
-              <div className="flex items-center justify-between border-b border-[#f1f5f9] pb-3">
-                <div>
-                  <span className="block font-bold text-[#334155]">Two-Factor Authentication</span>
-                  <span className="text-[11px] text-[#64748b]">Add an extra layer of security</span>
-                </div>
-                <span className="rounded-md bg-[#e4f5e9] px-2.5 py-1 text-xs font-bold text-[#15803d]">Enabled</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="block font-bold text-[#334155]">Active Sessions</span>
-                  <span className="text-[11px] text-[#64748b]">Manage your active sessions</span>
-                </div>
-                <button className="rounded-lg border border-[#dfe7e1] bg-white px-3 py-1.5 text-xs font-bold text-[#334155] hover:bg-slate-50 transition">
-                  Manage Sessions
                 </button>
               </div>
             </div>
@@ -4609,8 +4600,7 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
                   <tr className="border-b border-[#e5e9e6] pb-3 text-[0.7rem] font-extrabold uppercase tracking-wider text-[#64748b]">
                     <th className="pb-2.5 pr-3 font-extrabold">Date & Time</th>
                     <th className="pb-2.5 pr-3 font-extrabold">Activity</th>
-                    <th className="pb-2.5 pr-3 font-extrabold">Details</th>
-                    <th className="pb-2.5 font-extrabold">IP Address</th>
+                    <th className="pb-2.5 font-extrabold">Details</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#f1f5f9]">
@@ -4618,10 +4608,9 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
                     <tr key={row[0]} className="text-xs text-[#475569]">
                       <td className="py-2.5 pr-3 whitespace-nowrap">{row[0]}</td>
                       <td className="py-2.5 pr-3 font-bold text-[#15803d] whitespace-nowrap">{row[1]}</td>
-                      <td className="py-2.5 pr-3">{row[2]}</td>
-                      <td className="py-2.5 font-mono text-[11px] text-[#64748b]">{row[3]}</td>
+                      <td className="py-2.5">{row[2]}</td>
                     </tr>
-                  )) : <tr><td colSpan="4" className="py-4 text-center text-[#64748b]">No account activity available.</td></tr>}
+                  )) : <tr><td colSpan="3" className="py-4 text-center text-[#64748b]">No account activity available.</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -5193,7 +5182,7 @@ export default function Home() {
     phone: "",
     role: "Administrator",
     office: "BDRRMC Administrator",
-    barangay: "Malinao",
+    barangay: "",
     city: "Ormoc City",
     memberSince: "",
     lastLogin: "",
@@ -5265,6 +5254,9 @@ export default function Home() {
         fullName: account.displayName?.trim() || authUser.displayName?.trim() || "BDRRMC Admin",
         email: authUser.email || account.email || "",
         phone: account.phone || "",
+        office: account.office ?? previous.office,
+        barangay: account.barangay ?? "",
+        city: account.city ?? previous.city,
         memberSince: account.createdAt || authUser.metadata?.creationTime || "",
         lastLogin: authUser.metadata?.lastSignInTime || "",
         updatedAt: account.updatedAt || "",
@@ -5462,7 +5454,7 @@ export default function Home() {
 
       const nextSensors = {
         soil: Object.keys(soil).length === 0 ? {} : {
-          moisturePercent: Number(soil.moisturePercent ?? 0),
+          moisturePercent: hasNumericReading(soil.moisturePercent) ? Number(soil.moisturePercent) : null,
           rawValue: Number(soil.rawValue ?? 0),
           level: soil.level ?? "NORMAL",
           sensorType: soil.sensorType ?? "soilMoisture",
@@ -5499,7 +5491,7 @@ export default function Home() {
 
       setLiveSensors(nextSensors);
 
-      const soilTriggered = Object.keys(nextSensors.soil).length > 0 && Number(nextSensors.soil.moisturePercent) >= 70;
+      const soilTriggered = Object.keys(nextSensors.soil).length > 0 && hasNumericReading(nextSensors.soil.moisturePercent) && Number(nextSensors.soil.moisturePercent) >= 70;
       const rainTriggered = Object.keys(nextSensors.rain).length > 0 && (Number(nextSensors.rain.rawValue) > 0 || String(nextSensors.rain.level).toLowerCase() !== "dry");
       const tiltTriggered = Boolean(nextSensors.tilt.tiltDetected);
       const vibrationTriggered = Boolean(nextSensors.vibration.vibrationDetected);
@@ -5639,12 +5631,14 @@ export default function Home() {
   const sensorData = buildSensorData(displayedLiveSensors, sensorThresholds);
   const monitoringSensorData = buildMonitoringSensorData(displayedLiveSensors, sensorThresholds);
   const shouldShowAlertBadge = unreadNotifications > 0;
-  const barangayLabel = profile.barangay
+  const barangayLabel = profile.barangay?.trim()
     ? /^barangay\b/i.test(profile.barangay.trim())
       ? profile.barangay.trim()
       : `Barangay ${profile.barangay.trim()}`
-    : "Barangay location unavailable";
-  const profileLocation = [barangayLabel, profile.city?.trim()].filter(Boolean).join(", ");
+    : "";
+  const profileLocation = [barangayLabel, profile.city?.trim()].filter(Boolean).join(", ") || "Barangay location not set";
+  const activeAlertDevice = pairedDevices.find((device) => device.deviceId === selectedDeviceId);
+  const alertLocation = activeAlertDevice?.assignedLocation || profileLocation;
   const currentDateLabel = currentDateTime.toLocaleDateString("en-PH", {
     timeZone: "Asia/Manila",
     month: "short",
@@ -5851,7 +5845,7 @@ export default function Home() {
                     sensorData={sensorData}
                     hasPairedDevice={hasPairedDevice}
                     activeAlertCount={hasPairedDevice ? liveNotificationCount : 0}
-                    liveAlerts={buildLiveAlertsFromSensors(displayedLiveSensors)}
+                    liveAlerts={buildLiveAlertsFromSensors(displayedLiveSensors, alertLocation)}
                     incidentReports={dashboardIncidentReports}
                     pairedDevices={pairedDevices}
                     selectedDeviceId={selectedDeviceId}

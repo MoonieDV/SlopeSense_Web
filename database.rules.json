@@ -1,0 +1,41 @@
+{
+  "rules": {
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.child('admin').val() === data.child('admin').val() && newData.child('role').val() === data.child('role').val()"
+      }
+    },
+    "deviceAnnouncements": {
+      "$deviceId": {
+        ".read": "auth != null",
+        ".write": true
+      }
+    },
+    "monitoringDevices": {
+      ".read": "auth != null",
+      "$deviceId": {
+        ".write": "auth != null && (root.child('users').child(auth.uid).child('admin').val() === true || root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'administrator')"
+      }
+    },
+    "sensors": {
+      "$deviceId": {
+        ".read": "auth != null",
+        ".write": true
+      }
+    },
+    "sensorHistory": {
+      "$sensorType": {
+        ".read": "auth != null",
+        ".write": true
+      }
+    },
+    "sensorConfig": {
+      "$deviceId": {
+        ".read": true,
+        ".write": "auth != null && (root.child('users').child(auth.uid).child('admin').val() === true || root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'administrator')"
+      }
+    }
+  }
+}
