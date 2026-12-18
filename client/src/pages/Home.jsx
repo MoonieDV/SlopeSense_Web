@@ -62,7 +62,7 @@ import {
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
-import { get, onValue, push, ref as dbRef, set, update } from "firebase/database";
+import { get, onValue, push, ref as dbRef, remove, set, update } from "firebase/database";
 import { SectionPulseIcon } from "@/components/DashboardIcons";
 import DotField from "@/components/DotField";
 import { firebaseAuth, firebaseDatabase } from "@/lib/firebase";
@@ -319,55 +319,6 @@ const buildMonitoringSensorData = (liveSensors = {}, thresholds = defaultSensorT
   ];
 };
 
-const buildRecentReadings = (liveSensors = {}) => {
-  const soil = liveSensors.soil ?? {};
-  const rain = liveSensors.rain ?? {};
-  const tilt = liveSensors.tilt ?? {};
-  const vibration = liveSensors.vibration ?? {};
-  const hasSoilReading = hasNumericReading(soil.moisturePercent);
-  const soilMoisture = hasSoilReading ? Number(soil.moisturePercent) : null;
-  const rainADC = Number(rain.rawValue ?? rain.rainRawValue ?? rain.value ?? 0);
-  const rainWarning = Number(rainADC) > 0 || String(rain.level ?? "").toLowerCase() !== "dry";
-  const soilWarning = hasSoilReading && soilMoisture >= 70;
-  const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "value", "level", "status"]);
-  const vibrationDetected = getDetectionState(vibration, ["vibrationDetected", "detected", "value", "level", "status"]);
-  const formatObservedTime = (sensor) => sensor.receivedAt
-    ? new Date(sensor.receivedAt).toLocaleString([], { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" })
-    : "Unavailable";
-  const soilOffline = isSensorOffline(soil) || !hasSoilReading;
-
-  return [
-    {
-      time: formatObservedTime(soil),
-      sensor: "Soil Moisture",
-      reading: soilOffline ? "—" : `${soilMoisture}%`,
-      status: soilOffline ? "Reading unavailable" : soilWarning ? "Above threshold" : "Within threshold",
-      condition: soilOffline ? "OFFLINE" : soilWarning ? "WARNING" : "NORMAL",
-    },
-    {
-      time: formatObservedTime(rain),
-      sensor: "Rain Sensor",
-      reading: isSensorOffline(rain) ? "—" : `${rainADC} (ADC)`,
-      status: isSensorOffline(rain) ? "Reading unavailable" : rainWarning ? "Rain detected" : "No rainfall",
-      condition: isSensorOffline(rain) ? "OFFLINE" : rainWarning ? "WARNING" : "NORMAL",
-    },
-    {
-      time: formatObservedTime(tilt),
-      sensor: "Tilt Sensor",
-      reading: isSensorOffline(tilt) ? "—" : tiltDetected ? "1 (Detected)" : "0 (Stable)",
-      status: isSensorOffline(tilt) ? "Reading unavailable" : tiltDetected ? "Tilt detected" : "No tilt detected",
-      condition: isSensorOffline(tilt) ? "OFFLINE" : tiltDetected ? "WARNING" : "NORMAL",
-    },
-    {
-      time: formatObservedTime(vibration),
-      sensor: "Vibration Sensor",
-      reading: isSensorOffline(vibration) ? "—" : vibrationDetected ? "1 (Detected)" : "0 (No vibration)",
-      status: isSensorOffline(vibration) ? "Reading unavailable" : vibrationDetected ? "Vibration detected" : "No vibration detected",
-      condition: isSensorOffline(vibration) ? "OFFLINE" : vibrationDetected ? "WARNING" : "NORMAL",
-    },
-  ];
-};
-
 const pageMeta = {
   dashboard: ["Dashboard Overview", "Real-time overview of slope conditions and recent activities."],
   sensors: ["Sensor Monitoring", "Real-time monitoring of environmental conditions from slope monitoring sensors."],
@@ -574,38 +525,6 @@ function SensorCard({ sensor }) {
   );
 }
 
-function TableHeader({ children }) { return <div className="grid grid-cols-[1.55fr_1.05fr_1.05fr_0.8fr_0.7fr] gap-3 border-b border-[#e5e9e6] px-4 py-3 text-[0.58rem] font-extrabold uppercase tracking-[0.08em] text-[#7c8881]">{children}</div>; }
-
-function SensorLegend() {
-  const guides = [
-    ["soil", "Soil Moisture", "Percentage of water content in soil.", "bg-[#eaf7ee]"],
-    ["rain", "Rain Sensor", "Measures rainfall using a raw ADC reading.", "bg-[#eaf7ee]"],
-    ["stable", "Tilt Sensor", "Detects changes in slope position.", "bg-[#eaf7ee]"],
-    ["vibration", "Vibration Sensor", "Detects ground vibration events.", "bg-[#eaf7ee]"],
-  ];
-
-  return (
-    <section className="dashboard-card p-5 sm:p-6">
-      <h2 className="dashboard-section-title">
-        Sensor Guide
-      </h2>
-      <div className="mt-5 space-y-4">
-        {guides.map(([iconKey, name, detail, bgClass]) => (
-          <div key={name} className="flex items-center gap-3.5">
-            <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${bgClass}`}>
-              <img src={dashboardIcons[iconKey]} alt={name} className="dashboard-sensor-icon h-6 w-6 object-contain" />
-            </span>
-            <div className="text-xs leading-5">
-              <span className="font-bold text-[#1e293b]">{name}:</span>{" "}
-              <span className="text-[#64748b]">{detail}</span>
-            </div>
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
 function MonitoringSensorCard({ sensor }) {
   let iconElement;
   if (sensor.id === "soil") {
@@ -704,6 +623,7 @@ function DashboardOverview({ setPage, sensorData, hasPairedDevice = false, activ
       : "Time unavailable",
     String(report.status).toUpperCase(),
     report.status === "Resolved" ? "green" : "amber",
+    report.id,
   ]);
 
   return (
@@ -851,7 +771,7 @@ function ActivityList({ title, rows, action }) {
             No Firebase records available.
           </div>
         ) : rows.map((row, index) => (
-          <div key={row[0]} className="flex min-h-[68px] items-center gap-3 py-3">
+          <div key={row[5] || `${row[0]}-${index}`} className="flex min-h-[68px] items-center gap-3 py-3">
             {rowIcon(row, index)}
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-bold text-[#27352f]">{row[0]}</div>
@@ -875,140 +795,6 @@ function ActivityList({ title, rows, action }) {
         ))}
       </div>
     </section>
-  );
-}
-
-function LegacyReferenceChart({ type }) {
-  const config = {
-    soil: {
-      title: "SOIL MOISTURE (%)",
-      legend: "Soil Moisture (%)",
-      color: "#15803d",
-      latest: "Latest: 72%",
-      ticks: ["100%", "75%", "50%", "25%", "0%"],
-      points: "10,95 26,90 44,95 62,86 80,82 98,70 116,80 134,60 152,65 170,48 188,56 206,42 224,50 240,30",
-      area: "M10 95 L26 90 L44 95 L62 86 L80 82 L98 70 L116 80 L134 60 L152 65 L170 48 L188 56 L206 42 L224 50 L240 30 L240 118 L10 118 Z",
-      showDots: true,
-    },
-    rain: {
-      title: "RAIN SENSOR - ADC READING",
-      legend: "Rain ADC",
-      color: "#2f6f4e",
-      latest: "Latest: 2,740",
-      ticks: ["4000", "3000", "2000", "1000", "0"],
-      points: "10,50 30,40 50,56 70,44 90,60 110,48 130,34 150,56 170,42 190,60 210,70 230,54 240,34",
-      area: "M10 50 L30 40 L50 56 L70 44 L90 60 L110 48 L130 34 L150 56 L170 42 L190 60 L210 70 L230 54 L240 34 L240 118 L10 118 Z",
-      showDots: true,
-    },
-    tilt: {
-      title: "TILT SENSOR - DETECTION",
-      legend: "Tilt Detected (1=Detected, 0=Stable)",
-      color: "#2f6f4e",
-      latest: "Latest: 0 (Stable)",
-      ticks: ["1 (Detected)", "0 (Stable)"],
-      event: true,
-    },
-    vibration: {
-      title: "VIBRATION SENSOR - DETECTION",
-      legend: "Vibration Detected (1=Detected, 0=Stable)",
-      color: "#2f6f4e",
-      latest: "Latest: 0 (No Vibration)",
-      ticks: ["1 (Detected)", "0 (Stable)"],
-      vibration: true,
-    },
-  }[type];
-
-  const labels = ["10:00 AM", "4:00 PM", "10:00 PM", "4:00 AM"];
-
-  return (
-    <div className="flex flex-col min-w-0 rounded-xl border border-[#dfe7e1] bg-white p-4 shadow-[0_2px_8px_rgba(20,61,42,0.03)]">
-      <div className="text-xs font-extrabold uppercase tracking-tight text-center truncate" style={{ color: config.color }}>
-        {config.title}
-      </div>
-      <div className="mt-1.5 flex items-center justify-center gap-1.5 text-xs text-[#64748b]">
-        <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: config.color }} />
-        <span className="truncate font-semibold">{config.legend}</span>
-      </div>
-
-      <div className="mt-3 flex gap-2">
-        <div className="flex h-[130px] w-[54px] shrink-0 flex-col justify-between pb-4 pt-1 text-right text-[11px] font-semibold text-[#475569]">
-          {config.ticks.map((tick) => (
-            <span key={tick} className="truncate">{tick}</span>
-          ))}
-        </div>
-
-        <div className="min-w-0 flex-1">
-          <svg viewBox="0 0 250 130" className="h-[130px] w-full overflow-visible" preserveAspectRatio="none">
-            <defs>
-              <linearGradient id={`grad-${type}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={config.color} stopOpacity="0.25" />
-                <stop offset="100%" stopColor={config.color} stopOpacity="0.02" />
-              </linearGradient>
-            </defs>
-            <g stroke="#f1f5f9" strokeWidth="1">
-              <line x1="10" y1="10" x2="240" y2="10" />
-              <line x1="10" y1="37" x2="240" y2="37" />
-              <line x1="10" y1="64" x2="240" y2="64" />
-              <line x1="10" y1="91" x2="240" y2="91" />
-              <line x1="10" y1="118" x2="240" y2="118" stroke="#cbd5e1" />
-            </g>
-
-            {config.area && <path d={config.area} fill={`url(#grad-${type})`} />}
-            {config.points && (
-              <polyline
-                points={config.points}
-                fill="none"
-                stroke={config.color}
-                strokeWidth="2.2"
-                strokeLinejoin="round"
-                strokeLinecap="round"
-              />
-            )}
-            {config.showDots &&
-              config.points
-                .split(" ")
-                .map((pt, i) => {
-                  const [cx, cy] = pt.split(",");
-                  return <circle key={i} cx={cx} cy={cy} r="3" fill={config.color} />;
-                })}
-
-            {config.event && (
-              <>
-                <rect x="120" y="24" width="34" height="94" fill="#2f6f4e" fillOpacity="0.12" />
-                <rect x="120" y="24" width="34" height="94" fill="none" stroke={config.color} strokeWidth="1.5" />
-                <line x1="10" y1="118" x2="120" y2="118" stroke={config.color} strokeWidth="1.5" />
-                <line x1="154" y1="118" x2="240" y2="118" stroke={config.color} strokeWidth="1.5" />
-              </>
-            )}
-
-            {config.vibration && (
-              <>
-                <line x1="10" y1="118" x2="240" y2="118" stroke={config.color} strokeWidth="1" />
-                {[45, 100, 190, 200].map((x) => (
-                  <path
-                    key={x}
-                    d={`M${x} 118 L${x} 60 L${x + 6} 60 L${x + 6} 118`}
-                    fill="none"
-                    stroke={config.color}
-                    strokeWidth="1.5"
-                  />
-                ))}
-              </>
-            )}
-          </svg>
-
-          <div className="mt-2 flex justify-between text-[11px] font-semibold text-[#475569]">
-            {labels.map((lbl) => (
-              <span key={lbl}>{lbl}</span>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="mt-3 text-center text-xs font-extrabold" style={{ color: config.color }}>
-        {config.latest}
-      </div>
-    </div>
   );
 }
 
@@ -1100,6 +886,16 @@ const normalizeSensorHistory = (value = {}) => Object.fromEntries(
     return [type, records];
   })
 );
+
+const filterHistoryForDevice = (history = {}, selectedDeviceId = "") =>
+  Object.fromEntries(
+    Object.keys(historyTypeAliases).map((type) => [
+      type,
+      (history[type] ?? []).filter(
+        (record) => !selectedDeviceId || !record.deviceId || record.deviceId === selectedDeviceId
+      ),
+    ])
+  );
 
 function ReferenceChart({ type, records = [] }) {
   const config = {
@@ -1279,120 +1075,15 @@ function DeviceManagement({ monitoringSensorData = [], onSelectDevice, currentUs
   useEffect(() => () => { stopCamera(); if (scanFrameRef.current) cancelAnimationFrame(scanFrameRef.current); }, []);
   const hashPassword = async (password) => { const bytes = new TextEncoder().encode(password); const digest = await crypto.subtle.digest("SHA-256", bytes); return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, "0")).join(""); };
   const pair = async (event) => { event.preventDefault(); setBusy(true); try { const normalizedSsid = wifiSsid.trim(); if (!normalizedSsid || !wifiPassword) throw new Error("Enter the fixed Wi-Fi SSID and password printed with the ESP32."); const passwordHash = await hashPassword(wifiPassword); const device = Object.values(devicesRef.current).find((item) => item?.pairingStatus !== "paired" && item.productSsid === normalizedSsid && item.productPasswordHash === passwordHash); if (!device?.deviceId) throw new Error("No ESP32 matches those credentials. Check the printed SSID and password."); const normalizedId = device.deviceId; const qrPayload = JSON.stringify({ type: "slopesense-device", deviceId: normalizedId, name: device.name || "ESP32 Monitoring Device", connection: `Connected through ${normalizedSsid}`, sensorTypes: device.sensorTypes || ["rain", "soilMoisture", "tilt", "vibration"] }); await update(dbRef(firebaseDatabase, `monitoringDevices/${normalizedId}`), { pairingStatus: "paired", assignedLocation: null, wifiSsid: normalizedSsid, pairingQrPayload: qrPayload, qrRemovedAt: null, pairedAt: Date.now(), pairedByUid: firebaseAuth?.currentUser?.uid || null, pairedByEmail: firebaseAuth?.currentUser?.email || null }); setPairing(false); setWifiSsid(""); setWifiPassword(""); toast.success("ESP32 paired and QR generated"); } catch (error) { toast.error(error.message); } finally { setBusy(false); } };
-  const unpair = async (deviceId) => { if (!window.confirm("Unpair this device? Historical readings will be preserved.")) return; try { await update(dbRef(firebaseDatabase, `monitoringDevices/${deviceId}`), { pairingStatus: "unpaired", assignedLocation: null, unpairedAt: Date.now() }); } catch (error) { toast.error(error.message); } };
-  const removeQr = async (device) => { if (!window.confirm(`Remove the pairing and QR for ${device.assignedLocation || device.deviceId}?`)) return; try { const clearedDevice = { ...device, pairingStatus: "unpaired", assignedLocation: null, wifiSsid: null, wifiPassword: null, pairingQrPayload: null, qrRemovedAt: Date.now(), pairedByUid: null, pairedByEmail: null, unpairedAt: Date.now() }; devicesRef.current[device.deviceId] = clearedDevice; setDevices((current) => ({ ...current, [device.deviceId]: clearedDevice })); await update(dbRef(firebaseDatabase, `monitoringDevices/${device.deviceId}`), { pairingStatus: "unpaired", assignedLocation: null, wifiSsid: null, wifiPassword: null, pairingQrPayload: null, qrRemovedAt: Date.now(), pairedByUid: null, pairedByEmail: null, unpairedAt: Date.now() }); toast.success("Pairing and QR removed; device is ready for a fresh pair"); } catch (error) { toast.error(error.message || "Unable to remove the pairing."); } };
+  const removeQr = async (device) => { if (!window.confirm(`Remove the pairing and QR for ${device.assignedLocation || device.deviceId}? Historical readings will be preserved.`)) return; try { const clearedDevice = { ...device, pairingStatus: "unpaired", assignedLocation: null, wifiSsid: null, wifiPassword: null, pairingQrPayload: null, qrRemovedAt: Date.now(), pairedByUid: null, pairedByEmail: null, unpairedAt: Date.now() }; devicesRef.current[device.deviceId] = clearedDevice; setDevices((current) => ({ ...current, [device.deviceId]: clearedDevice })); await update(dbRef(firebaseDatabase, `monitoringDevices/${device.deviceId}`), { pairingStatus: "unpaired", assignedLocation: null, wifiSsid: null, wifiPassword: null, pairingQrPayload: null, qrRemovedAt: Date.now(), pairedByUid: null, pairedByEmail: null, unpairedAt: Date.now() }); toast.success("Pairing and QR removed; device is ready for a fresh pair"); } catch (error) { toast.error(error.message || "Unable to remove the pairing."); } };
   const qrUrl = (device) => `https://quickchart.io/qr?size=800&margin=2&text=${encodeURIComponent(device.pairingQrPayload || JSON.stringify({ type: "slopesense-device", deviceId: device.deviceId, name: device.name || "ESP32 Monitoring Device", sensorTypes: device.sensorTypes || [] }))}`;
   const downloadQr = async (device) => { try { const response = await fetch(qrUrl(device)); if (!response.ok) throw new Error("Unable to download the QR code."); const blob = await response.blob(); const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = `${device.deviceId}-pairing-qr.png`; document.body.appendChild(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(link.href), 1000); } catch (error) { toast.error(error.message || "Unable to download the QR code."); } };
   const printQr = (device) => { const printWindow = window.open("", "_blank", "noopener,noreferrer,width=700,height=800"); if (!printWindow) return toast.error("Allow pop-ups to preview the QR code."); const imageUrl = qrUrl(device); printWindow.document.write(`<html><head><title>${device.deviceId} Pairing QR</title><style>body{font-family:Arial,sans-serif;text-align:center;padding:32px;color:#27352f}main{max-width:560px;margin:0 auto}img{display:block;width:420px;max-width:90vw;margin:24px auto}h1{font-size:22px}p{font-family:monospace;color:#52635a}.actions{display:flex;justify-content:center;gap:12px;margin-top:24px}button{border:0;border-radius:8px;background:#087442;color:#fff;cursor:pointer;font-weight:700;padding:12px 20px}button.secondary{background:#e8f2eb;color:#087442}@media print{.actions{display:none}body{padding:0}}</style></head><body><main><h1>SlopeSense ESP32 Pairing</h1><p>${device.deviceId}</p><img src="${imageUrl}" alt="Pairing QR code for ${device.deviceId}" /><div class="actions"><button onclick="window.print()">Print QR</button><button class="secondary" onclick="window.close()">Close Preview</button></div></main></body></html>`); printWindow.document.close(); };
   return <section className="dashboard-card p-5 sm:p-6">
     <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#edf0ed] pb-4"><div><h2 className="dashboard-section-title">ESP32 Monitoring Devices</h2><p className="mt-1 text-xs text-[#64748b]">One device groups the four environmental sensors and one deployment location.</p></div><div className="flex gap-2"><button type="button" onClick={() => setPairing(true)} className="rounded-lg border border-[#087442] px-3 py-2 text-xs font-bold text-[#087442]">Pair New Device</button></div></div>
-    {visibleDevices.filter((device) => device.pairingQrPayload).length > 0 && <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{visibleDevices.filter((device) => device.pairingQrPayload).map((device) => <div key={`qr-${device.deviceId}`} className="rounded-xl border border-[#b9d8c5] bg-[#f6fbf7] p-4"><div className="text-xs font-bold text-[#087442]">{device.assignedLocation || "Assigned deployment"}</div><div className="mt-1 font-mono text-sm font-extrabold text-[#27352f]">{device.deviceId}</div><button type="button" onClick={() => { setSelectedDevice(device); onSelectDevice?.(device); }} className="mt-3 block w-full rounded-lg bg-white p-3 transition hover:ring-2 hover:ring-[#087442]/30"><img className="mx-auto aspect-square w-full max-w-[240px]" alt={`Device information QR code for ${device.assignedLocation || device.deviceId}`} src={qrUrl(device)} /><span className="mt-2 block text-[10px] font-bold text-[#087442]">View deployment readings</span></button><p className="mt-2 text-center text-[10px] text-[#64748b]">Device information QR · SSID: {device.wifiSsid || "configured"}</p><div className="mt-3 grid grid-cols-2 gap-2"><button type="button" onClick={() => downloadQr(device)} className="rounded-lg border border-[#b9d8c5] bg-white px-3 py-2 text-xs font-bold text-[#087442]">Download QR</button><button type="button" onClick={() => printQr(device)} className="rounded-lg bg-[#087442] px-3 py-2 text-xs font-bold text-white">Print QR</button></div><button type="button" onClick={() => removeQr(device)} className="mt-2 w-full rounded-lg border border-[#f1c4bd] bg-white px-3 py-2 text-xs font-bold text-[#b42318] transition hover:bg-[#fff4f2]">Remove Pairing & QR</button>{device.pairingStatus === "paired" && <button type="button" onClick={() => unpair(device.deviceId)} className="mt-3 w-full text-center text-xs font-bold text-[#b42318] underline underline-offset-2">Unpair device</button>}</div>)}</div>}
+    {visibleDevices.filter((device) => device.pairingQrPayload).length > 0 && <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{visibleDevices.filter((device) => device.pairingQrPayload).map((device) => <div key={`qr-${device.deviceId}`} className="rounded-xl border border-[#b9d8c5] bg-[#f6fbf7] p-4"><div className="text-xs font-bold text-[#087442]">{device.assignedLocation || "Assigned deployment"}</div><div className="mt-1 font-mono text-sm font-extrabold text-[#27352f]">{device.deviceId}</div><button type="button" onClick={() => { setSelectedDevice(device); onSelectDevice?.(device); }} className="mt-3 block w-full rounded-lg bg-white p-3 transition hover:ring-2 hover:ring-[#087442]/30"><img className="mx-auto aspect-square w-full max-w-[240px]" alt={`Device information QR code for ${device.assignedLocation || device.deviceId}`} src={qrUrl(device)} /><span className="mt-2 block text-[10px] font-bold text-[#087442]">View deployment readings</span></button><p className="mt-2 text-center text-[10px] text-[#64748b]">Device information QR · SSID: {device.wifiSsid || "configured"}</p><div className="mt-3 grid grid-cols-2 gap-2"><button type="button" onClick={() => downloadQr(device)} className="rounded-lg border border-[#b9d8c5] bg-white px-3 py-2 text-xs font-bold text-[#087442]">Download QR</button><button type="button" onClick={() => printQr(device)} className="rounded-lg bg-[#087442] px-3 py-2 text-xs font-bold text-white">Print QR</button></div><button type="button" onClick={() => removeQr(device)} className="mt-2 w-full rounded-lg border border-[#f1c4bd] bg-white px-3 py-2 text-xs font-bold text-[#b42318] transition hover:bg-[#fff4f2]">Remove Pairing & QR</button></div>)}</div>}
     {pairing && <><button type="button" onClick={() => setPairing(false)} className="fixed inset-0 z-40 bg-slate-950/40 backdrop-blur-[2px]" /><div className="fixed inset-x-3 top-1/2 z-50 max-h-[92vh] -translate-y-1/2 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:left-1/2 sm:w-full sm:max-w-lg sm:-translate-x-1/2 sm:p-6"><div className="flex items-start justify-between"><div><h3 className="text-lg font-extrabold text-[#111827]">Pair New Device</h3><p className="mt-1 text-xs text-[#64748b]">Enter the fixed Wi-Fi details printed with the ESP32 package.</p></div><button type="button" onClick={() => setPairing(false)} className="rounded-lg p-1 hover:bg-slate-100"><X size={18} /></button></div><form onSubmit={pair} className="mt-5 rounded-xl border border-[#dfe7e1] p-4"><div className="grid gap-3"><input required value={wifiSsid} onChange={(e) => setWifiSsid(e.target.value)} placeholder="Fixed Wi-Fi SSID" className="w-full rounded-lg border border-[#dfe7e1] px-3 py-3 text-xs outline-none focus:border-[#087442]" /><input required type="password" value={wifiPassword} onChange={(e) => setWifiPassword(e.target.value)} placeholder="Fixed Wi-Fi password" className="w-full rounded-lg border border-[#dfe7e1] px-3 py-3 text-xs outline-none focus:border-[#087442]" /></div><button disabled={busy} className="mt-4 w-full rounded-lg bg-[#087442] px-4 py-3 text-xs font-bold text-white disabled:opacity-50">{busy ? "Pairing..." : "Pair Device"}</button></form></div></>}
   </section>;
-}
-
-function SensorRegistration({ monitoringSensorData = [] }) {
-  const [assignments, setAssignments] = useState({});
-  const [selectedId, setSelectedId] = useState(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [sensorFilter, setSensorFilter] = useState("All sensors");
-  const [form, setForm] = useState({ label: "", area: "", landmark: "" });
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (!firebaseDatabase) return undefined;
-    return onValue(dbRef(firebaseDatabase, "sensorAssignments"), (snapshot) => {
-      setAssignments(snapshot.val() ?? {});
-    });
-  }, []);
-
-  useEffect(() => {
-    if (!selectedId) return;
-    const current = assignments[selectedId] ?? {};
-    setForm({ label: current.label || "", area: current.area || "", landmark: current.landmark || "" });
-  }, [assignments, selectedId]);
-
-  const openRegistration = (sensorId) => {
-    setSelectedId(sensorId || monitoringSensorData[0]?.id || "soil");
-    setDrawerOpen(true);
-  };
-
-  const filteredSensors = monitoringSensorData.filter((sensor) =>
-    sensorFilter === "All sensors" || sensor.name.toLowerCase().includes(sensorFilter.toLowerCase())
-  );
-
-  const saveAssignment = async (event) => {
-    event.preventDefault();
-    if (!firebaseDatabase || !form.area.trim()) return;
-    setSaving(true);
-    try {
-      const sensorIndex = Math.max(0, monitoringSensorData.findIndex((sensor) => sensor.id === selectedId));
-      await set(dbRef(firebaseDatabase, `sensorAssignments/${selectedId}`), {
-        firmwareId: `S-${String(sensorIndex + 1).padStart(3, "0")}`,
-        label: form.label.trim() || monitoringSensorData.find((sensor) => sensor.id === selectedId)?.name || selectedId,
-        area: form.area.trim(),
-        landmark: form.landmark.trim(),
-        updatedAt: new Date().toISOString(),
-      });
-      toast.success("Sensor assignment saved", { description: "The deployment location is now linked to this sensor." });
-      setDrawerOpen(false);
-    } catch (error) {
-      toast.error("Unable to save sensor assignment", { description: error?.message || "Check Firebase permissions." });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <section className="dashboard-card p-5 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#edf0ed] pb-4">
-        <div>
-          <h2 className="dashboard-section-title">Sensor Deployment Register</h2>
-          <p className="mt-1 max-w-2xl text-xs leading-5 text-[#64748b]">Keep a simple field record of where each sensor is deployed. This works without GPS.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <select value={sensorFilter} onChange={(e) => setSensorFilter(e.target.value)} className="rounded-lg border border-[#dfe7e1] bg-white px-3 py-2.5 text-xs font-bold text-[#475569] outline-none focus:border-[#087442]">
-            {['All sensors', 'Soil', 'Rain', 'Tilt', 'Vibration'].map((filter) => <option key={filter}>{filter}</option>)}
-          </select>
-          <button type="button" onClick={() => openRegistration()} className="inline-flex items-center gap-2 rounded-lg bg-[#087442] px-3.5 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-[#065e35]"><Check size={15} /> Register sensor</button>
-        </div>
-      </div>
-
-      <div className="mt-5 overflow-x-auto">
-        <table className="w-full min-w-[620px] text-left text-xs">
-          <thead><tr className="border-b border-[#e5ebe6] text-[0.68rem] font-bold uppercase tracking-[0.06em] text-[#64748b]"><th className="pb-3 pr-4">Firmware ID</th><th className="pb-3 pr-4">Sensor</th><th className="pb-3 pr-4">Assigned location</th><th className="pb-3 pr-4">Status</th><th className="pb-3 text-right">Action</th></tr></thead>
-          <tbody className="divide-y divide-[#f1f5f9]">
-          {filteredSensors.map((sensor) => {
-            const assigned = assignments[sensor.id];
-            const firmwareId = `S-${String(monitoringSensorData.indexOf(sensor) + 1).padStart(3, "0")}`;
-            return <tr key={sensor.id} className="text-[#475569]">
-              <td className="py-3.5 pr-4 font-mono text-[0.7rem] font-bold text-[#27352f]">{assigned?.firmwareId || firmwareId}</td>
-              <td className="py-3.5 pr-4 font-bold text-[#27352f]">{assigned?.label || sensor.name}</td>
-              <td className="py-3.5 pr-4">{assigned?.area ? <><span className="font-semibold text-[#27352f]">{assigned.area}</span>{assigned.landmark && <span className="block text-[0.68rem] text-[#94a3b8]">{assigned.landmark}</span>}</> : <span className="text-[#94a3b8]">Not registered</span>}</td>
-              <td className="py-3.5 pr-4"><span className={`rounded-full px-2 py-0.5 text-[0.62rem] font-bold ${assigned?.area ? "bg-[#eaf7ee] text-[#15803d]" : "bg-[#f1f5f9] text-[#64748b]"}`}>{assigned?.area ? "REGISTERED" : "UNREGISTERED"}</span></td>
-              <td className="py-3.5 text-right"><button type="button" onClick={() => openRegistration(sensor.id)} className="font-bold text-[#087442] hover:underline">{assigned?.area ? "Edit" : "Register"}</button></td>
-            </tr>;
-          })}
-          {filteredSensors.length === 0 && <tr><td colSpan={5} className="py-8 text-center text-xs text-[#64748b]">No sensors match this filter.</td></tr>}
-          </tbody>
-        </table>
-      </div>
-
-      {drawerOpen && <>
-        <button type="button" aria-label="Close sensor registration" onClick={() => setDrawerOpen(false)} className="fixed inset-0 z-40 bg-slate-950/30" />
-        <aside className="fixed right-0 top-0 z-50 flex h-full w-full max-w-md flex-col border-l border-[#dfe7e1] bg-white p-6 shadow-2xl" aria-label="Sensor registration drawer">
-          <div className="flex items-start justify-between border-b border-[#edf0ed] pb-4"><div><div className="text-[0.68rem] font-bold uppercase tracking-[0.08em] text-[#087442]">Sensor registration</div><h3 className="mt-1 text-lg font-extrabold text-[#111827]">Assign deployment location</h3></div><button type="button" onClick={() => setDrawerOpen(false)} className="rounded-lg p-2 text-[#64748b] hover:bg-slate-100" aria-label="Close"><X size={19} /></button></div>
-          <form onSubmit={saveAssignment} className="mt-6 flex flex-1 flex-col">
-            <div className="rounded-xl bg-[#f1faf4] p-4"><div className="text-[0.68rem] font-bold uppercase tracking-[0.08em] text-[#53635a]">Selected firmware ID</div><div className="mt-1 font-mono text-lg font-extrabold text-[#087442]">{`S-${String(Math.max(0, monitoringSensorData.findIndex((sensor) => sensor.id === selectedId)) + 1).padStart(3, "0")}`}</div><div className="mt-1 text-xs text-[#64748b]">{monitoringSensorData.find((sensor) => sensor.id === selectedId)?.name || "Sensor"}</div></div>
-            <label className="mt-5 text-xs font-bold text-[#475569]">Display label<input value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="e.g. Upper Slope Soil" className="mt-1.5 w-full rounded-lg border border-[#dfe7e1] px-3 py-2.5 text-xs outline-none focus:border-[#087442]" /></label>
-            <label className="mt-4 text-xs font-bold text-[#475569]">Assigned area <span className="text-[#b42318]">*</span><input required value={form.area} onChange={(e) => setForm({ ...form, area: e.target.value })} placeholder="e.g. Sitio Mabini, Zone 2" className="mt-1.5 w-full rounded-lg border border-[#dfe7e1] px-3 py-2.5 text-xs outline-none focus:border-[#087442]" /></label>
-            <label className="mt-4 text-xs font-bold text-[#475569]">Landmark or field notes <span className="font-medium text-[#94a3b8]">(optional)</span><textarea rows={4} value={form.landmark} onChange={(e) => setForm({ ...form, landmark: e.target.value })} placeholder="e.g. beside the concrete footbridge" className="mt-1.5 w-full resize-none rounded-lg border border-[#dfe7e1] px-3 py-2.5 text-xs outline-none focus:border-[#087442]" /></label>
-            <div className="mt-auto pt-6"><button type="submit" disabled={saving || !firebaseDatabase} className="w-full rounded-lg bg-[#087442] px-4 py-3 text-xs font-bold text-white hover:bg-[#065e35] disabled:cursor-not-allowed disabled:opacity-50">{saving ? "Saving..." : "Save registration"}</button>{!firebaseDatabase && <p className="mt-2 text-[0.68rem] text-[#b42318]">Firebase is not configured, so registrations cannot be saved.</p>}</div>
-          </form>
-        </aside>
-      </>}
-    </section>
-  );
 }
 
 function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUser, hasPairedDevice = false, selectedDeviceId = "", onSelectDeviceId }) {
@@ -1413,11 +1104,12 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
   const rangeMilliseconds = { "1D": 1 * dayMs, "7D": 7 * dayMs, "14D": 14 * dayMs, "30D": 30 * dayMs, ALL: null };
   const selectedRangeMs = rangeMilliseconds[activeTimeRange];
   const cutoff = selectedRangeMs ? Date.now() - selectedRangeMs : 0;
+  const deviceScopedHistory = filterHistoryForDevice(sensorHistory, selectedDeviceId);
   const filteredHistory = Object.fromEntries(
-    Object.keys(historyTypeAliases).map((type) => [type, (sensorHistory[type] ?? []).filter((record) => getHistoryTimestamp(record) >= cutoff)])
+    Object.keys(historyTypeAliases).map((type) => [type, (deviceScopedHistory[type] ?? []).filter((record) => getHistoryTimestamp(record) >= cutoff)])
   );
   const historyForDisplay = filteredHistory;
-  const storedEnvironmentalEvents = buildEnvironmentalEvents(sensorHistory, sensorConfig);
+  const storedEnvironmentalEvents = buildEnvironmentalEvents(deviceScopedHistory, sensorConfig);
   const environmentalEvents = !hasPairedDevice ? [] : storedEnvironmentalEvents;
   const environmentHistoryPageCount = Math.max(1, Math.ceil(environmentalEvents.length / environmentHistoryPageSize));
   const visibleEnvironmentalEvents = environmentalEvents.slice(
@@ -1548,11 +1240,7 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
   );
 }
 
-function MiniChart({ title, color, values, value }) {
-  return <div><div className="flex items-start justify-between gap-2"><div><div className="text-[0.63rem] font-extrabold uppercase text-[#53635a]">{title}</div><div className="mt-1 text-[0.58rem] text-[#9aa39e]">Last 24 hours</div></div><div className="text-[0.72rem] font-extrabold" style={{ color }}>{value}</div></div><div className="mt-4 flex h-[100px] items-end gap-1 border-b border-l border-[#e5ebe6] px-2 pb-0 pt-3">{values.map((height, index) => <div key={index} className="flex-1 rounded-t-sm opacity-85" style={{ height: `${height}%`, backgroundColor: color }} />)}</div><div className="mt-2 flex justify-between text-[0.52rem] text-[#a3aca7]"><span>10:00 AM</span><span>4:00 PM</span><span>4:00 AM</span></div></div>;
-}
-
-function buildLiveAlertsFromSensors(liveSensors = {}, location = "Monitoring location unavailable") {
+function buildLiveAlertsFromSensors(liveSensors = {}, location = "Monitoring location unavailable", thresholds = defaultSensorThresholds) {
   if (!Object.values(liveSensors).some((sensor) => sensor && Object.keys(sensor).length > 0)) {
     return [];
   }
@@ -1565,46 +1253,48 @@ function buildLiveAlertsFromSensors(liveSensors = {}, location = "Monitoring loc
   const soilMoisture = hasSoilReading ? Number(soil.moisturePercent) : 0;
   const rainRaw = Number(rain.rawValue ?? 0);
   const rainLevel = String(rain.level ?? "DRY").toUpperCase();
-  const soilTriggered = hasSoilReading && soilMoisture >= 70;
-  const rainTriggered = rainRaw > 0 || rainLevel !== "DRY";
+  const soilTriggered = hasSoilReading && soilMoisture >= thresholds.soilWarning;
+  const rainTriggered = rainRaw >= thresholds.rainAdvisory || rainLevel !== "DRY";
   const tiltTriggered = getDetectionState(tilt, ["tiltDetected", "detected", "value", "level", "status"]);
   const vibrationTriggered = getDetectionState(vibration, ["vibrationDetected", "detected", "value", "level", "status"]);
 
   const alerts = [];
 
   if (soilTriggered) {
+    const isCritical = soilMoisture >= thresholds.soilEvacuation;
     alerts.push({
       id: "ALT-SOIL",
-      title: "High Soil Moisture Detected",
-      description: `Soil moisture reached ${soilMoisture}% and exceeds the critical threshold.`,
+      title: isCritical ? "Critical Soil Moisture Detected" : "High Soil Moisture Detected",
+      description: `Soil moisture reached ${soilMoisture}% and exceeded the ${thresholds.soilWarning}% threshold.`,
       device: "soilSensor",
       sensorType: "Soil Moisture Sensor",
       location,
       subLocation: "Slope monitoring area",
-      severity: "CRITICAL",
+      severity: isCritical ? "CRITICAL" : "WARNING",
       status: "New",
       date: new Date().toLocaleDateString(),
       time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
       reading: `${soilMoisture}%`,
-      threshold: "70%",
+      threshold: `${thresholds.soilWarning}%`,
     });
   }
 
   if (rainTriggered) {
+    const isCritical = rainRaw >= thresholds.rainEvacuation;
     alerts.push({
       id: "ALT-RAIN",
-      title: "Rain Detected",
+      title: isCritical ? "Heavy Rain Detected" : "Rain Detected",
       description: `Rain sensor ${rainLevel === "DRY" ? "reported activity" : "is detecting rainfall"} at ${rainRaw} ADC.`,
       device: "slope-01",
       sensorType: "Rain Sensor",
       location,
       subLocation: "Slope monitoring area",
-      severity: "CRITICAL",
+      severity: isCritical ? "CRITICAL" : "WARNING",
       status: "New",
       date: new Date().toLocaleDateString(),
       time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
       reading: `${rainRaw} ADC`,
-      threshold: "0 ADC or dry state",
+      threshold: `${thresholds.rainAdvisory} ADC`,
     });
   }
 
@@ -1770,12 +1460,13 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
   );
 }
 
-const buildReadableLiveAlerts = (liveSensors = {}, location = "Monitoring location unavailable", sensorHistory = {}) => {
+const buildReadableLiveAlerts = (liveSensors = {}, location = "Monitoring location unavailable", sensorHistory = {}, thresholds = defaultSensorThresholds) => {
   const soil = liveSensors.soil ?? {};
   const rain = liveSensors.rain ?? {};
   const tilt = liveSensors.tilt ?? {};
   const vibration = liveSensors.vibration ?? {};
-  const soilMoisture = Number(soil.moisturePercent ?? 0);
+  const hasSoilReading = hasNumericReading(soil.moisturePercent);
+  const soilMoisture = hasSoilReading ? Number(soil.moisturePercent) : 0;
   const rainValue = Number(rain.rawValue ?? 0);
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "value", "level", "status"]);
   const vibrationDetected = getDetectionState(vibration, ["vibrationDetected", "detected", "value", "level", "status"]);
@@ -1786,19 +1477,19 @@ const buildReadableLiveAlerts = (liveSensors = {}, location = "Monitoring locati
   const addHistoryAlerts = (type, title, description, condition, recommended, reading, threshold, danger = false) => {
     (sensorHistory[type] ?? []).forEach((record, index) => {
       const value = getHistoryValue(type, record);
-      const exceedsThreshold = type === "soil" ? value >= 60 : type === "rain" ? value >= 601 : value === 1;
+      const exceedsThreshold = type === "soil" ? value >= thresholds.soilAdvisory : type === "rain" ? value >= thresholds.rainTrigger : value === 1;
       if (!exceedsThreshold) return;
       const detectedAt = getHistoryTimestamp(record);
       alerts.push({ id: `history-${type}-${detectedAt}-${index}`, title, description: description(value), location, detectedAt, condition: condition(value), status: "resolved", recommended, reading: reading(value), threshold, danger, historical: true });
     });
   };
 
-  addHistoryAlerts("soil", "Elevated Soil Moisture", (value) => `Historical sensor reading reached ${value}% and exceeded the normal range.`, (value) => value >= 80 ? "High soil moisture" : "Elevated soil moisture", "Review the reading alongside rainfall and movement history.", (value) => `${value}%`, "60%", true);
-  addHistoryAlerts("rain", "Rainfall Exceeded Normal", (value) => `Historical rain sensor reading reached ${value} ADC and exceeded the normal range.`, (value) => value >= 801 ? "Heavy rainfall" : "Moderate rainfall", "Review rainfall alongside soil moisture and movement history.", (value) => `${value} ADC`, "601 ADC");
+  addHistoryAlerts("soil", "Elevated Soil Moisture", (value) => `Historical sensor reading reached ${value}% and exceeded the normal range.`, (value) => value >= thresholds.soilWarning ? "High soil moisture" : "Elevated soil moisture", "Review the reading alongside rainfall and movement history.", (value) => `${value}%`, `${thresholds.soilAdvisory}%`, true);
+  addHistoryAlerts("rain", "Rainfall Exceeded Normal", (value) => `Historical rain sensor reading reached ${value} ADC and exceeded the normal range.`, (value) => value >= thresholds.rainEvacuation ? "Heavy rainfall" : "Moderate rainfall", "Review rainfall alongside soil moisture and movement history.", (value) => `${value} ADC`, `${thresholds.rainTrigger} ADC`);
   addHistoryAlerts("tilt", "Possible Slope Movement", () => "The historical tilt sensor record detected a change in slope position.", () => "Movement detected", "Compare this event with rainfall and soil moisture readings.", () => "Detected", "No movement");
   addHistoryAlerts("vibration", "Ground Vibration Detected", () => "The historical vibration sensor record detected ground movement.", () => "Vibration detected", "Review the monitored area if vibration persists.", () => "Detected", "No movement");
 
-  if (rainValue >= 801 && soilMoisture >= 80 && movementDetected) {
+  if (rainValue >= thresholds.rainEvacuation && hasSoilReading && soilMoisture >= thresholds.soilEvacuation && movementDetected) {
     alerts.push({
       id: "danger-combined",
       title: "Danger — Multiple Warning Signs",
@@ -1813,8 +1504,8 @@ const buildReadableLiveAlerts = (liveSensors = {}, location = "Monitoring locati
     return alerts;
   }
 
-  if (rainValue >= 601) {
-    const heavy = rainValue >= 801;
+  if (rainValue >= thresholds.rainTrigger) {
+    const heavy = rainValue >= thresholds.rainEvacuation;
     alerts.push({
       id: "rainfall",
       title: heavy ? "Heavy Rainfall Detected" : "Moderate Rainfall Detected",
@@ -1829,8 +1520,8 @@ const buildReadableLiveAlerts = (liveSensors = {}, location = "Monitoring locati
     });
   }
 
-  if (soilMoisture >= 60) {
-    const high = soilMoisture >= 80;
+  if (hasSoilReading && soilMoisture >= thresholds.soilAdvisory) {
+    const high = soilMoisture >= thresholds.soilWarning;
     alerts.push({
       id: "soil-moisture",
       title: high ? "High Soil Moisture Detected" : "Elevated Soil Moisture",
@@ -1874,14 +1565,16 @@ const buildReadableLiveAlerts = (liveSensors = {}, location = "Monitoring locati
   return alerts.sort((a, b) => b.detectedAt - a.detectedAt);
 };
 
-function SimplifiedAlertsPage({ liveSensors = {}, profile = {}, sensorHistory = {}, setPage, pairedDevices = [], selectedDeviceId = "", onSelectDeviceId }) {
+function SimplifiedAlertsPage({ liveSensors = {}, profile = {}, sensorHistory = {}, setPage, pairedDevices = [], selectedDeviceId = "", onSelectDeviceId, sensorThresholds = defaultSensorThresholds }) {
   const [searchTerm, setSearchTerm] = useState("");
   const [filter, setFilter] = useState("all");
   const [selectedAlert, setSelectedAlert] = useState(null);
-  const barangay = profile.barangay ? (/^barangay\b/i.test(profile.barangay) ? profile.barangay : `Barangay ${profile.barangay}`) : "Monitoring area";
-  const location = [barangay, profile.city].filter(Boolean).join(", ");
-  const selectedHistory = Object.fromEntries(Object.keys(historyTypeAliases).map((type) => [type, (sensorHistory[type] ?? []).filter((record) => record.deviceId === selectedDeviceId)]));
-  const alerts = [...buildReadableLiveAlerts(liveSensors, location, selectedHistory)].sort((a, b) => b.detectedAt - a.detectedAt);
+  const barangay = profile.barangay ? (/^barangay\b/i.test(profile.barangay) ? profile.barangay : `Barangay ${profile.barangay}`) : "";
+  const profileLocation = [barangay, profile.city].filter(Boolean).join(", ");
+  const activeDevice = pairedDevices.find((device) => device.deviceId === selectedDeviceId);
+  const location = activeDevice?.assignedLocation || profileLocation || "Monitoring area not set";
+  const selectedHistory = filterHistoryForDevice(sensorHistory, selectedDeviceId);
+  const alerts = [...buildReadableLiveAlerts(liveSensors, location, selectedHistory, sensorThresholds)].sort((a, b) => b.detectedAt - a.detectedAt);
   const activeCount = alerts.filter((alert) => alert.status === "attention").length;
   const resolvedCount = alerts.filter((alert) => alert.status === "resolved").length;
   const visibleAlerts = alerts.filter((alert) => {
@@ -1972,810 +1665,6 @@ function SimplifiedAlertsPage({ liveSensors = {}, profile = {}, sensorHistory = 
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function AlertsPage({ markAllTrigger, liveSensors = {} }) {
-  const [alerts, setAlerts] = useState(() => buildLiveAlertsFromSensors(liveSensors));
-
-  const [searchTerm, setSearchTerm] = useState("");
-  const [severityFilter, setSeverityFilter] = useState("All Severities");
-  const [statusFilter, setStatusFilter] = useState("All Status");
-  const [deviceFilter, setDeviceFilter] = useState("All Devices");
-  const [selectedAlert, setSelectedAlert] = useState(null);
-  const [currentPage, setCurrentPage] = useState(1);
-  const lastTriggerRef = useRef(markAllTrigger);
-
-  useEffect(() => {
-    setAlerts(buildLiveAlertsFromSensors(liveSensors));
-  }, [liveSensors]);
-
-  useEffect(() => {
-    if (markAllTrigger > 0 && markAllTrigger !== lastTriggerRef.current) {
-      lastTriggerRef.current = markAllTrigger;
-      setAlerts((prev) =>
-        prev.map((a) => (a.status === "New" ? { ...a, status: "In Progress" } : a))
-      );
-      toast.success("All active alerts marked as read.");
-    }
-  }, [markAllTrigger]);
-
-  const filteredAlerts = alerts.filter((alert) => {
-    const matchesSearch =
-      alert.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      alert.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      alert.device.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      alert.location.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      alert.subLocation.toLowerCase().includes(searchTerm.toLowerCase());
-
-    const matchesSeverity =
-      severityFilter === "All Severities" ||
-      alert.severity.toUpperCase() === severityFilter.toUpperCase();
-
-    const matchesStatus =
-      statusFilter === "All Status" ||
-      alert.status.toLowerCase() === statusFilter.toLowerCase();
-
-    const matchesDevice =
-      deviceFilter === "All Devices" ||
-      alert.device === deviceFilter;
-
-    return matchesSearch && matchesSeverity && matchesStatus && matchesDevice;
-  });
-
-  const handleStatusChange = (alertId, newStatus) => {
-    setAlerts((prev) =>
-      prev.map((a) => (a.id === alertId ? { ...a, status: newStatus } : a))
-    );
-    if (selectedAlert && selectedAlert.id === alertId) {
-      setSelectedAlert((prev) => ({ ...prev, status: newStatus }));
-    }
-    toast.success(`Alert ${alertId} updated to ${newStatus}.`);
-  };
-
-  const statCards = [
-    {
-      id: "critical",
-      icon: dashboardIcons.alertCritical,
-      value: alerts.filter((alert) => alert.severity === "CRITICAL").length,
-      label: "Critical Alerts",
-      badge: "Requires immediate action",
-      valueClass: "text-[#e11d48]",
-      badgeClass: "bg-[#ffe4e8] text-[#e11d48]",
-    },
-    {
-      id: "warning",
-      icon: dashboardIcons.alertWarning,
-      value: alerts.filter((alert) => alert.severity === "WARNING").length,
-      label: "Warning Alerts",
-      badge: "Needs attention",
-      valueClass: "text-[#ea580c]",
-      badgeClass: "bg-[#fff7ed] text-[#ea580c]",
-    },
-    {
-      id: "info",
-      icon: dashboardIcons.alertInfo,
-      value: alerts.filter((alert) => alert.severity === "INFO").length,
-      label: "Informational",
-      badge: "For your information",
-      valueClass: "text-[#2563eb]",
-      badgeClass: "bg-[#eff6ff] text-[#2563eb]",
-    },
-    {
-      id: "resolved",
-      icon: dashboardIcons.alertResolved,
-      value: alerts.filter((alert) => alert.status === "Resolved").length,
-      label: "Resolved Today",
-      badge: "Closed alerts",
-      valueClass: "text-[#15803d]",
-      badgeClass: "bg-[#f0fdf4] text-[#15803d]",
-    },
-  ];
-
-  return (
-    <div className="space-y-6">
-      {/* 4 Summary Metric Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {statCards.map((card) => (
-          <div
-            key={card.id}
-            className="flex items-center gap-4 rounded-xl border border-[#dfe7e1] bg-white p-5 shadow-[0_4px_14px_rgba(20,61,42,0.03)]"
-          >
-            <img
-              src={card.icon}
-              alt={card.label}
-              className="h-14 w-14 shrink-0 object-contain"
-            />
-            <div className="min-w-0">
-              <div className={`text-3xl font-black leading-tight ${card.valueClass}`}>
-                {card.value}
-              </div>
-              <div className="mt-0.5 text-xs sm:text-sm font-bold text-[#1f2937]">
-                {card.label}
-              </div>
-              <span
-                className={`inline-block mt-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${card.badgeClass}`}
-              >
-                {card.badge}
-              </span>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Filter and Search Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3 flex-1">
-          <div className="relative min-w-[220px] max-w-xs flex-1">
-            <Search
-              size={15}
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#94a3b8]"
-            />
-            <input
-              type="text"
-              placeholder="Search alerts..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full rounded-lg border border-[#dfe7e1] bg-white py-2 pl-9 pr-4 text-xs text-[#1e293b] placeholder-[#94a3b8] outline-none transition focus:border-[#006b37]"
-            />
-          </div>
-
-          <select
-            value={severityFilter}
-            onChange={(e) => setSeverityFilter(e.target.value)}
-            className="rounded-lg border border-[#dfe7e1] bg-white px-3.5 py-2 text-xs font-semibold text-[#334155] outline-none transition hover:border-[#006b37] focus:border-[#006b37]"
-          >
-            <option>All Severities</option>
-            <option value="CRITICAL">Critical</option>
-            <option value="WARNING">Warning</option>
-            <option value="INFO">Info</option>
-          </select>
-
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-lg border border-[#dfe7e1] bg-white px-3.5 py-2 text-xs font-semibold text-[#334155] outline-none transition hover:border-[#006b37] focus:border-[#006b37]"
-          >
-            <option>All Status</option>
-            <option value="New">New</option>
-            <option value="In Progress">In Progress</option>
-            <option value="Resolved">Resolved</option>
-          </select>
-
-          <select
-            value={deviceFilter}
-            onChange={(e) => setDeviceFilter(e.target.value)}
-            className="rounded-lg border border-[#dfe7e1] bg-white px-3.5 py-2 text-xs font-semibold text-[#334155] outline-none transition hover:border-[#006b37] focus:border-[#006b37]"
-          >
-            <option>All Devices</option>
-            <option value="Device 01">Device 01</option>
-            <option value="Device 02">Device 02</option>
-            <option value="Device 03">Device 03</option>
-            <option value="Device 04">Device 04</option>
-            <option value="Device 05">Device 05</option>
-          </select>
-        </div>
-
-        <button
-          onClick={() => toast.info("Date range: May 20, 2025 - May 27, 2025")}
-          className="flex items-center gap-2 rounded-lg border border-[#dfe7e1] bg-white px-3.5 py-2 text-xs font-semibold text-[#334155] shadow-sm hover:bg-slate-50 transition"
-        >
-          <CalendarDays size={14} className="text-[#64748b]" />
-          <span>May 20, 2025 - May 27, 2025</span>
-          <ChevronDown size={14} className="text-[#64748b]" />
-        </button>
-      </div>
-
-      {/* Alerts Table */}
-      <div className="rounded-xl border border-[#dfe7e1] bg-white shadow-[0_4px_14px_rgba(20,61,42,0.03)] overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-[#dfe7e1] bg-[#f8faf9] text-[0.72rem] font-bold text-[#475569]">
-                <th className="py-3.5 pl-6 pr-4 font-bold">Alert</th>
-                <th className="py-3.5 px-4 font-bold">Device</th>
-                <th className="py-3.5 px-4 font-bold">Location</th>
-                <th className="py-3.5 px-4 font-bold">Severity</th>
-                <th className="py-3.5 px-4 font-bold">Status</th>
-                <th className="py-3.5 px-4 font-bold">
-                  <div className="flex items-center gap-1">
-                    Time <ArrowDown size={13} className="text-[#006b37]" />
-                  </div>
-                </th>
-                <th className="py-3.5 pl-4 pr-6 text-right font-bold">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#f1f5f9]">
-              {filteredAlerts.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-12 text-center text-sm text-[#94a3b8]">
-                    No alerts match the selected criteria.
-                  </td>
-                </tr>
-              ) : (
-                filteredAlerts.map((alert) => {
-                  const isCritical = alert.severity === "CRITICAL";
-                  const isWarning = alert.severity === "WARNING";
-                  const isInfo = alert.severity === "INFO";
-
-                  return (
-                    <tr key={alert.id} className="hover:bg-[#fbfcfb] transition">
-                      {/* Alert Title & Subtitle + Row Icon */}
-                      <td className="py-4 pl-6 pr-4">
-                        <div className="flex items-center gap-3.5">
-                          <span
-                            className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${
-                              isCritical
-                                ? "bg-[#fee2e2] text-[#e11d48]"
-                                : isWarning
-                                ? "bg-[#ffedd5] text-[#ea580c]"
-                                : "bg-[#eff6ff] text-[#2563eb]"
-                            }`}
-                          >
-                            {isCritical ? (
-                              <AlertTriangle size={18} strokeWidth={2.3} />
-                            ) : isWarning ? (
-                              <span className="text-base font-black leading-none select-none">!</span>
-                            ) : (
-                              <Info size={18} strokeWidth={2.3} />
-                            )}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="font-bold text-[#111827] text-sm">
-                              {alert.title}
-                            </div>
-                            <div className="text-xs text-[#64748b]">
-                              {alert.description}
-                            </div>
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Device */}
-                      <td className="py-4 px-4 whitespace-nowrap">
-                        <div className="font-bold text-[#111827] text-xs sm:text-sm">
-                          {alert.device}
-                        </div>
-                        <div className="text-xs text-[#64748b]">{alert.sensorType}</div>
-                      </td>
-
-                      {/* Location */}
-                      <td className="py-4 px-4 whitespace-nowrap">
-                        <div className="font-bold text-[#111827] text-xs sm:text-sm">
-                          {alert.location}
-                        </div>
-                        <div className="text-xs text-[#64748b]">{alert.subLocation}</div>
-                      </td>
-
-                      {/* Severity Badge */}
-                      <td className="py-4 px-4 whitespace-nowrap">
-                        <span
-                          className={`inline-block rounded-md px-2.5 py-1 text-[11px] font-extrabold tracking-wider ${
-                            isCritical
-                              ? "bg-[#ffe4e8] text-[#e11d48]"
-                              : isWarning
-                              ? "bg-[#fff7ed] text-[#ea580c]"
-                              : "bg-[#eff6ff] text-[#2563eb]"
-                          }`}
-                        >
-                          {alert.severity}
-                        </span>
-                      </td>
-
-                      {/* Status */}
-                      <td className="py-4 px-4 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center gap-1.5 text-xs font-bold ${
-                            alert.status === "New"
-                              ? "text-[#e11d48]"
-                              : alert.status === "In Progress"
-                              ? "text-[#ea580c]"
-                              : "text-[#15803d]"
-                          }`}
-                        >
-                          <span
-                            className={`h-2 w-2 rounded-full ${
-                              alert.status === "New"
-                                ? "bg-[#e11d48]"
-                                : alert.status === "In Progress"
-                                ? "bg-[#ea580c]"
-                                : "bg-[#15803d]"
-                            }`}
-                          />
-                          {alert.status}
-                        </span>
-                      </td>
-
-                      {/* Time */}
-                      <td className="py-4 px-4 whitespace-nowrap">
-                        <div className="font-bold text-[#111827] text-xs sm:text-sm">
-                          {alert.date}
-                        </div>
-                        <div className="text-xs text-[#64748b]">{alert.time}</div>
-                      </td>
-
-                      {/* Actions */}
-                      <td className="py-4 pl-4 pr-6 text-right whitespace-nowrap">
-                        <button
-                          onClick={() => setSelectedAlert(alert)}
-                          className="inline-grid h-8 w-8 place-items-center rounded-lg border border-[#dfe7e1] text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#0f172a] shadow-sm transition"
-                          title="View Alert Details"
-                        >
-                          <Eye size={15} />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Pagination Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#dfe7e1] px-6 py-4">
-          <div className="text-xs font-medium text-[#64748b]">
-            Showing 1 to {filteredAlerts.length} of 50 alerts
-          </div>
-
-          <div className="flex items-center gap-1.5 text-xs font-bold">
-            <button
-              disabled={currentPage === 1}
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              className="grid h-8 w-8 place-items-center rounded-lg border border-[#dfe7e1] text-[#64748b] hover:bg-[#f8fafc] disabled:opacity-40 transition"
-            >
-              ‹
-            </button>
-            <button
-              onClick={() => setCurrentPage(1)}
-              className={`grid h-8 min-w-[32px] px-2 place-items-center rounded-lg ${
-                currentPage === 1
-                  ? "bg-[#006b37] text-white shadow-sm"
-                  : "border border-[#dfe7e1] text-[#334155] hover:bg-[#f8fafc]"
-              }`}
-            >
-              1
-            </button>
-            <button
-              onClick={() => setCurrentPage(2)}
-              className={`grid h-8 min-w-[32px] px-2 place-items-center rounded-lg ${
-                currentPage === 2
-                  ? "bg-[#006b37] text-white shadow-sm"
-                  : "border border-[#dfe7e1] text-[#334155] hover:bg-[#f8fafc]"
-              }`}
-            >
-              2
-            </button>
-            <button
-              onClick={() => setCurrentPage(3)}
-              className={`grid h-8 min-w-[32px] px-2 place-items-center rounded-lg ${
-                currentPage === 3
-                  ? "bg-[#006b37] text-white shadow-sm"
-                  : "border border-[#dfe7e1] text-[#334155] hover:bg-[#f8fafc]"
-              }`}
-            >
-              3
-            </button>
-            <span className="px-1 text-[#94a3b8]">...</span>
-            <button
-              onClick={() => setCurrentPage(10)}
-              className={`grid h-8 min-w-[32px] px-2 place-items-center rounded-lg ${
-                currentPage === 10
-                  ? "bg-[#006b37] text-white shadow-sm"
-                  : "border border-[#dfe7e1] text-[#334155] hover:bg-[#f8fafc]"
-              }`}
-            >
-              10
-            </button>
-            <button
-              onClick={() => setCurrentPage((p) => Math.min(10, p + 1))}
-              className="grid h-8 w-8 place-items-center rounded-lg border border-[#dfe7e1] text-[#64748b] hover:bg-[#f8fafc] transition"
-            >
-              ›
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Alert Details Modal */}
-      {selectedAlert && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 animate-in fade-in">
-          <div className="w-full max-w-lg rounded-2xl border border-[#dfe7e1] bg-white p-6 shadow-2xl">
-            <div className="flex items-start justify-between border-b border-[#edf0ed] pb-4">
-              <div className="flex items-center gap-3">
-                <span
-                  className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${
-                    selectedAlert.severity === "CRITICAL"
-                      ? "bg-[#fee2e2] text-[#e11d48]"
-                      : selectedAlert.severity === "WARNING"
-                      ? "bg-[#ffedd5] text-[#ea580c]"
-                      : "bg-[#eff6ff] text-[#2563eb]"
-                  }`}
-                >
-                  <AlertTriangle size={20} strokeWidth={2.3} />
-                </span>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-[#64748b]">{selectedAlert.id}</span>
-                    <span
-                      className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                        selectedAlert.severity === "CRITICAL"
-                          ? "bg-[#ffe4e8] text-[#e11d48]"
-                          : selectedAlert.severity === "WARNING"
-                          ? "bg-[#fff7ed] text-[#ea580c]"
-                          : "bg-[#eff6ff] text-[#2563eb]"
-                      }`}
-                    >
-                      {selectedAlert.severity}
-                    </span>
-                  </div>
-                  <h3 className="text-base font-bold text-[#111827] mt-0.5">
-                    {selectedAlert.title}
-                  </h3>
-                </div>
-              </div>
-              <button
-                onClick={() => setSelectedAlert(null)}
-                className="grid h-8 w-8 place-items-center rounded-lg text-[#64748b] hover:bg-slate-100 transition"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="mt-4 space-y-3.5 text-xs">
-              <div className="rounded-xl bg-[#f8faf9] p-3.5 border border-[#e5e9e6]">
-                <div className="text-[11px] font-bold uppercase text-[#64748b]">Description</div>
-                <div className="mt-1 text-sm font-semibold text-[#1f2937]">
-                  {selectedAlert.description}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-xl border border-[#dfe7e1] p-3">
-                  <div className="text-[11px] font-bold text-[#64748b]">Sensor & Device</div>
-                  <div className="mt-1 font-bold text-[#111827]">{selectedAlert.device}</div>
-                  <div className="text-xs text-[#64748b]">{selectedAlert.sensorType}</div>
-                </div>
-
-                <div className="rounded-xl border border-[#dfe7e1] p-3">
-                  <div className="text-[11px] font-bold text-[#64748b]">Location</div>
-                  <div className="mt-1 font-bold text-[#111827]">{selectedAlert.location}</div>
-                  <div className="text-xs text-[#64748b]">{selectedAlert.subLocation}</div>
-                </div>
-
-                <div className="rounded-xl border border-[#dfe7e1] p-3">
-                  <div className="text-[11px] font-bold text-[#64748b]">Sensor Reading</div>
-                  <div className="mt-1 font-bold text-[#e11d48]">{selectedAlert.reading}</div>
-                  <div className="text-[11px] text-[#64748b]">Threshold: {selectedAlert.threshold}</div>
-                </div>
-
-                <div className="rounded-xl border border-[#dfe7e1] p-3">
-                  <div className="text-[11px] font-bold text-[#64748b]">Timestamp</div>
-                  <div className="mt-1 font-bold text-[#111827]">{selectedAlert.time}</div>
-                  <div className="text-[11px] text-[#64748b]">{selectedAlert.date}</div>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between border-t border-[#edf0ed] pt-4">
-                <div className="text-xs font-semibold text-[#64748b]">
-                  Update Status:
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => handleStatusChange(selectedAlert.id, "In Progress")}
-                    className="rounded-lg border border-[#ea580c] bg-[#fff7ed] px-3 py-1.5 text-xs font-bold text-[#ea580c] hover:bg-[#ffedd5] transition"
-                  >
-                    In Progress
-                  </button>
-                  <button
-                    onClick={() => handleStatusChange(selectedAlert.id, "Resolved")}
-                    className="rounded-lg bg-[#006b37] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#00522a] transition"
-                  >
-                    Mark Resolved
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-    </div>
-  );
-}
-
-function LegacyIncidentReportsPage({ highlightedReportId, setHighlightedReportId }) {
-  const [reports, setReports] = useState([]);
-  const [userMap, setUserMap] = useState({});
-  const [searchTerm, setSearchTerm] = useState("");
-  const [statusFilter, setStatusFilter] = useState("All Status");
-  const [typeFilter, setTypeFilter] = useState("All Incident Types");
-  const [locationFilter, setLocationFilter] = useState("All Locations");
-  const previousReportIdsRef = useRef(new Set());
-
-  useEffect(() => {
-    if (!firebaseDatabase) return;
-
-    const usersRef = dbRef(firebaseDatabase, "users");
-    const usersUnsubscribe = onValue(usersRef, (snapshot) => {
-      const value = snapshot.val() ?? {};
-      const nextMap = Object.fromEntries(
-        Object.entries(value).map(([uid, user]) => [uid, user?.displayName || user?.email || uid])
-      );
-      setUserMap(nextMap);
-    });
-
-    return () => usersUnsubscribe();
-  }, []);
-
-  useEffect(() => {
-    if (!firebaseDatabase) return;
-
-    const reportsRef = dbRef(firebaseDatabase, "incidentReports");
-    const unsubscribe = onValue(reportsRef, (snapshot) => {
-      const value = snapshot.val() ?? {};
-      const reportEntries = Object.entries(value).map(([id, item]) => {
-        const timestamp = getReportTimestamp(item);
-        const createdAt = new Date(timestamp);
-        const reporterName = userMap[item?.residentId] || item?.residentId || "Resident";
-
-        return {
-          id: `#INC-${String(id).slice(0, 8).toUpperCase()}`,
-          type: item?.incidentType || "Others",
-          desc: item?.description || "No description provided.",
-          icon: "/incident-icons/landslide.png",
-          iconBg: "bg-[#fff7ed] border border-[#ffedd5]",
-          location: item?.location || "Unknown location",
-          subLocation: item?.location || "Unknown location",
-          reporter: reporterName,
-          role: "Resident",
-          date: createdAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
-          time: createdAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" }),
-          status: item?.status || "Pending",
-          statusStyle:
-            item?.status === "Resolved"
-              ? "bg-[#ecfdf5] text-[#059669]"
-              : item?.status === "In Progress"
-              ? "bg-[#eff6ff] text-[#2563eb]"
-              : item?.status === "Dismissed"
-              ? "bg-[#f3e8ff] text-[#9333ea]"
-              : "bg-[#fff7ed] text-[#ea580c]",
-        };
-      });
-
-      setReports(reportEntries);
-    });
-
-    return () => unsubscribe();
-  }, [userMap]);
-
-  useEffect(() => {
-    if (!highlightedReportId) return;
-
-    const timer = setTimeout(() => {
-      const row = document.getElementById(`report-row-${highlightedReportId}`);
-      if (row) {
-        row.scrollIntoView({ behavior: "smooth", block: "center" });
-      }
-    }, 180);
-
-    return () => clearTimeout(timer);
-  }, [highlightedReportId]);
-
-  const stats = [
-    { label: "Total Reports", value: String(reports.length), sub: "All time", icon: FileText, color: "text-[#f43f5e]", bg: "bg-[#ffeef0]" },
-    { label: "Pending", value: String(reports.filter((row) => row.status === "Pending").length), sub: "Awaiting review", icon: Hourglass, color: "text-[#f59e0b]", bg: "bg-[#fffbeb]" },
-    { label: "In Progress", value: String(reports.filter((row) => row.status === "In Progress").length), sub: "Being addressed", icon: Eye, color: "text-[#3b82f6]", bg: "bg-[#eff6ff]" },
-    { label: "Resolved", value: String(reports.filter((row) => row.status === "Resolved").length), sub: "Successfully closed", icon: CheckCircle2, color: "text-[#10b981]", bg: "bg-[#ecfdf5]" },
-    { label: "Dismissed", value: String(reports.filter((row) => row.status === "Dismissed").length), sub: "Not a hazard", icon: XCircle, color: "text-[#a855f7]", bg: "bg-[#f3e8ff]" },
-  ];
-
-  const filteredReports = reports.filter((row) => {
-    const query = searchTerm.trim().toLowerCase();
-    const matchesSearch =
-      !query ||
-      [
-        row.id,
-        row.type,
-        row.desc,
-        row.location,
-        row.subLocation,
-        row.reporter,
-        row.role,
-      ].some((value) => value.toLowerCase().includes(query));
-
-    const matchesStatus = statusFilter === "All Status" || row.status === statusFilter;
-    const matchesType = typeFilter === "All Incident Types" || row.type === typeFilter;
-    const matchesLocation =
-      locationFilter === "All Locations" || row.location.includes(locationFilter) || row.subLocation.includes(locationFilter);
-
-    return matchesSearch && matchesStatus && matchesType && matchesLocation;
-  });
-
-  return (
-    <div className="space-y-6">
-      <div className="grid gap-4 grid-cols-1 sm:grid-cols-5">
-        {stats.map((s) => {
-          const IconComp = s.icon;
-          return (
-            <div
-              key={s.label}
-              className="flex items-center gap-3.5 rounded-xl border border-[#dfe7e1] bg-white p-4 shadow-[0_2px_8px_rgba(20,61,42,0.03)]"
-            >
-              <div className={`announcement-summary-icon grid h-12 w-12 shrink-0 place-items-center rounded-full ${s.bg} ${s.color}`}>
-                <IconComp size={22} />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xl font-extrabold tracking-tight text-[#1e293b]">{s.value}</div>
-                <div className="text-xs font-bold text-[#475569]">{s.label}</div>
-                <div className="text-[10px] text-[#94a3b8]">{s.sub}</div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      <section className="rounded-xl border border-[#dfe7e1] bg-white p-6 shadow-[0_4px_14px_rgba(20,61,42,0.03)]">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#edf0ed] pb-5">
-          <div className="flex flex-1 min-w-[220px] items-center gap-2 rounded-lg border border-[#dfe6e1] bg-white px-3.5 py-2 text-[#8b9690] shadow-sm">
-            <Search size={16} className="text-[#64748b]" />
-            <input
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-transparent text-xs outline-none placeholder:text-[#94a3b8]"
-              placeholder="Search reports..."
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="rounded-lg border border-[#dfe6e1] bg-white px-3 py-2 text-xs font-medium text-[#475569] shadow-sm outline-none"
-            >
-              <option>All Status</option>
-              <option>Pending</option>
-              <option>In Progress</option>
-              <option>Resolved</option>
-              <option>Dismissed</option>
-            </select>
-            <select
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              className="rounded-lg border border-[#dfe6e1] bg-white px-3 py-2 text-xs font-medium text-[#475569] shadow-sm outline-none"
-            >
-              <option>All Incident Types</option>
-              <option>Landslide / Soil Movement</option>
-              <option>Flooding</option>
-              <option>Rockfall / Debris</option>
-              <option>Crack on Ground</option>
-              <option>Blocked Drainage</option>
-              <option>Fallen Tree</option>
-              <option>Others</option>
-            </select>
-            <select
-              value={locationFilter}
-              onChange={(e) => setLocationFilter(e.target.value)}
-              className="rounded-lg border border-[#dfe6e1] bg-white px-3 py-2 text-xs font-medium text-[#475569] shadow-sm outline-none"
-            >
-              <option>All Locations</option>
-              <option>Purok 1</option>
-              <option>Purok 2</option>
-              <option>Purok 3</option>
-              <option>Purok 4</option>
-              <option>Purok 5</option>
-              <option>Purok 6</option>
-            </select>
-            <button className="flex items-center gap-2 rounded-lg border border-[#dfe6e1] bg-white px-3.5 py-2 text-xs font-semibold text-[#334155] shadow-sm hover:bg-slate-50 transition">
-              <CalendarDays size={15} className="text-[#475569]" /> May 20, 2025 - May 27, 2025
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-[#e5e9e6] pb-3 text-[0.7rem] font-extrabold uppercase tracking-wider text-[#64748b]">
-                <th className="pb-3 pr-4 font-extrabold">Report ID</th>
-                <th className="pb-3 pr-4 font-extrabold">Incident Type</th>
-                <th className="pb-3 pr-4 font-extrabold">Location</th>
-                <th className="pb-3 pr-4 font-extrabold">Reported By</th>
-                <th className="pb-3 pr-4 font-extrabold">Date & Time</th>
-                <th className="pb-3 pr-4 font-extrabold">Status</th>
-                <th className="pb-3 text-right font-extrabold">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#f0f3f1]">
-              {filteredReports.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-8 text-center text-sm text-[#64748b]">
-                    No matching incident reports found.
-                  </td>
-                </tr>
-              ) : (
-                filteredReports.map((row) => (
-                  <tr
-                    id={`report-row-${row.id}`}
-                    key={row.id}
-                    onClick={() => setHighlightedReportId(row.id)}
-                    className={`cursor-pointer transition ${highlightedReportId === row.id ? "bg-[#f3f4f6] ring-1 ring-[#cbd5e1]" : "hover:bg-[#f8faf8]"}`}
-                  >
-                    <td className="py-4 pr-4 font-extrabold text-[#006b37]">
-                      {row.id}
-                    </td>
-                    <td className="py-4 pr-4">
-                      <div className="flex items-center gap-3">
-                        <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full ${row.iconBg}`}>
-                          {row.icon ? (
-                            <img src={row.icon} alt={row.type} className="h-5 w-5 object-contain" />
-                          ) : (
-                            <row.lucideIcon size={18} className={row.lucideColor} />
-                          )}
-                        </span>
-                        <div>
-                          <div className="font-bold text-[#1e293b]">{row.type}</div>
-                          <div className="whitespace-pre-line text-[11px] text-[#64748b]">{richTextToPlainText(row.desc)}</div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="py-4 pr-4">
-                      <div className="font-semibold text-[#1e293b]">{row.location}</div>
-                      <div className="text-[11px] text-[#64748b]">{row.subLocation}</div>
-                    </td>
-                    <td className="py-4 pr-4">
-                      <div className="font-semibold text-[#1e293b]">{row.reporter}</div>
-                      <div className="text-[11px] text-[#64748b]">{row.role}</div>
-                    </td>
-                    <td className="py-4 pr-4">
-                      <div className="text-[#334155]">{row.date}</div>
-                      <div className="text-[11px] text-[#64748b]">{row.time}</div>
-                    </td>
-                    <td className="py-4 pr-4">
-                      <span className={`inline-block rounded-md px-2.5 py-1 text-[11px] font-bold ${row.statusStyle}`}>
-                        {row.status}
-                      </span>
-                    </td>
-                    <td className="py-4 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          title="View details"
-                          className="grid h-8 w-8 place-items-center rounded-lg border border-[#e2e8f0] text-[#64748b] hover:bg-slate-50 transition"
-                        >
-                          <Eye size={15} />
-                        </button>
-                        <button
-                          title="More options"
-                          className="grid h-8 w-8 place-items-center rounded-lg border border-[#e2e8f0] text-[#64748b] hover:bg-slate-50 transition"
-                        >
-                          <MoreVertical size={15} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-[#edf0ed] pt-4 text-xs text-[#64748b]">
-          <div>Showing 1 to 7 of 18 reports</div>
-          <div className="flex items-center gap-1.5">
-            <button className="grid h-8 w-8 place-items-center rounded-lg border border-[#e2e8f0] bg-white text-[#64748b] hover:bg-slate-50 transition">
-              &lt;
-            </button>
-            <button className="grid h-8 w-8 place-items-center rounded-lg bg-[#006b37] text-white font-bold shadow-sm">
-              1
-            </button>
-            <button className="grid h-8 w-8 place-items-center rounded-lg border border-[#e2e8f0] bg-white text-[#64748b] hover:bg-slate-50 transition">
-              2
-            </button>
-            <button className="grid h-8 w-8 place-items-center rounded-lg border border-[#e2e8f0] bg-white text-[#64748b] hover:bg-slate-50 transition">
-              3
-            </button>
-          </div>
-        </div>
-      </section>
     </div>
   );
 }
@@ -2992,6 +1881,11 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
   const [statusFilter, setStatusFilter] = useState("All Status");
   const [typeFilter, setTypeFilter] = useState("All Types");
   const [priorityFilter, setPriorityFilter] = useState("All Priority");
+  const [dateRangeFilter, setDateRangeFilter] = useState("all");
+  const [customDateStart, setCustomDateStart] = useState("");
+  const [customDateEnd, setCustomDateEnd] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 6;
   const [form, setForm] = useState({
     title: "",
     message: "",
@@ -3009,14 +1903,7 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
       return [];
     }
   });
-  const [softDeletedIds, setSoftDeletedIds] = useState(() => {
-    try {
-      const stored = localStorage.getItem("slopeSenseDeletedAnnouncements");
-      return stored ? JSON.parse(stored) : [];
-    } catch {
-      return [];
-    }
-  });
+
   const [selectedAnnouncement, setSelectedAnnouncement] = useState(null);
   const [menuAnnouncementId, setMenuAnnouncementId] = useState(null);
   const [announcementToArchive, setAnnouncementToArchive] = useState(null);
@@ -3042,13 +1929,7 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
     }
   }, [savedTitles]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem("slopeSenseDeletedAnnouncements", JSON.stringify(softDeletedIds));
-    } catch {
-      // ignore storage write failures
-    }
-  }, [softDeletedIds]);
+
 
   const saveTitleToHistory = useCallback((nextTitle) => {
     const cleanTitle = (nextTitle || "").trim();
@@ -3201,7 +2082,7 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
     };
   });
 
-  const visibleAnnouncements = displayAnnouncements.filter((row) => !softDeletedIds.includes(row.id));
+  const visibleAnnouncements = displayAnnouncements;
 
   useEffect(() => {
     if (announcementFormOpen) {
@@ -3216,7 +2097,7 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
     { label: "Archived", value: String(visibleAnnouncements.filter((row) => row.status === "Archived").length), sub: "No longer visible", icon: Archive, color: "text-[#718078]", bg: "bg-[#f4f7f5]" },
   ];
 
-  const filteredAnnouncements = visibleAnnouncements.filter((row) => {
+  const filteredAnnouncements = useMemo(() => visibleAnnouncements.filter((row) => {
     const query = searchTerm.trim().toLowerCase();
     const matchesSearch =
       !query ||
@@ -3228,16 +2109,57 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
     const matchesType = typeFilter === "All Types" || row.type === typeFilter;
     const matchesPriority = priorityFilter === "All Priority" || row.priority === priorityFilter;
 
-    return matchesSearch && matchesStatus && matchesType && matchesPriority;
-  });
+    const recordTime = Number(
+      row.status === "Scheduled" && row.scheduledAt
+        ? row.scheduledAt
+        : row.publishedAt || row.createdAt || 0
+    );
+    let matchesDate = true;
+    if (dateRangeFilter === "today") {
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      matchesDate = recordTime >= startOfToday.getTime();
+    } else if (dateRangeFilter === "7d") {
+      matchesDate = recordTime >= Date.now() - 7 * 24 * 60 * 60 * 1000;
+    } else if (dateRangeFilter === "30d") {
+      matchesDate = recordTime >= Date.now() - 30 * 24 * 60 * 60 * 1000;
+    } else if (dateRangeFilter === "custom") {
+      const startTs = customDateStart ? new Date(`${customDateStart}T00:00:00`).getTime() : null;
+      const endTs = customDateEnd ? new Date(`${customDateEnd}T23:59:59.999`).getTime() : null;
+      if (startTs !== null && Number.isFinite(startTs) && recordTime < startTs) matchesDate = false;
+      if (endTs !== null && Number.isFinite(endTs) && recordTime > endTs) matchesDate = false;
+    }
 
-  const handleSoftDelete = useCallback((announcementId) => {
-    setSoftDeletedIds((prev) => (prev.includes(announcementId) ? prev : [...prev, announcementId]));
-    setMenuAnnouncementId(null);
-    setAnnouncementToDelete(null);
-    toast.success("Announcement hidden from the app view.", {
-      description: "The original Firebase post remains intact.",
-    });
+    return matchesSearch && matchesStatus && matchesType && matchesPriority && matchesDate;
+  }), [visibleAnnouncements, searchTerm, statusFilter, typeFilter, priorityFilter, dateRangeFilter, customDateStart, customDateEnd]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredAnnouncements.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedAnnouncements = filteredAnnouncements.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const firstShown = filteredAnnouncements.length ? (safePage - 1) * pageSize + 1 : 0;
+  const lastShown = Math.min(safePage * pageSize, filteredAnnouncements.length);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, statusFilter, typeFilter, priorityFilter, dateRangeFilter, customDateStart, customDateEnd]);
+
+  const handleDeleteAnnouncement = useCallback(async (announcementId) => {
+    if (!announcementId || !firebaseDatabase) {
+      toast.error("Database is not configured.");
+      return;
+    }
+    try {
+      await remove(dbRef(firebaseDatabase, `announcements/${announcementId}`));
+      setMenuAnnouncementId(null);
+      setAnnouncementToDelete(null);
+      toast.success("Announcement deleted.", {
+        description: "The announcement has been permanently removed from Firebase.",
+      });
+    } catch (error) {
+      toast.error("Unable to delete announcement.", {
+        description: error?.message || "Please try again.",
+      });
+    }
   }, []);
 
   const handleArchiveAnnouncement = useCallback(async (announcement) => {
@@ -3591,9 +2513,42 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
               <option>Medium</option>
               <option>Low</option>
             </select>
-            <button className="flex items-center gap-2 rounded-lg border border-[#dfe6e1] bg-white px-3.5 py-2 text-xs font-semibold text-[#334155] shadow-sm hover:bg-slate-50 transition">
-              <CalendarDays size={15} className="text-[#475569]" /> May 20, 2025 - May 27, 2025
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2 rounded-lg border border-[#dfe6e1] bg-white px-3 py-2 text-xs font-medium text-[#475569] shadow-sm">
+                <CalendarDays size={15} className="text-[#475569]" />
+                <select
+                  aria-label="Filter announcements by date range"
+                  value={dateRangeFilter}
+                  onChange={(e) => setDateRangeFilter(e.target.value)}
+                  className="bg-transparent font-medium text-[#475569] outline-none"
+                >
+                  <option value="all">All Dates</option>
+                  <option value="today">Today</option>
+                  <option value="7d">Last 7 Days</option>
+                  <option value="30d">Last 30 Days</option>
+                  <option value="custom">Custom Range</option>
+                </select>
+              </div>
+              {dateRangeFilter === "custom" && (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="date"
+                    aria-label="Start date"
+                    value={customDateStart}
+                    onChange={(e) => setCustomDateStart(e.target.value)}
+                    className="rounded-lg border border-[#dfe6e1] bg-white px-2.5 py-1.5 text-xs text-[#334155] outline-none focus:border-[#006b37]"
+                  />
+                  <span className="text-xs text-[#64748b]">to</span>
+                  <input
+                    type="date"
+                    aria-label="End date"
+                    value={customDateEnd}
+                    onChange={(e) => setCustomDateEnd(e.target.value)}
+                    className="rounded-lg border border-[#dfe6e1] bg-white px-2.5 py-1.5 text-xs text-[#334155] outline-none focus:border-[#006b37]"
+                  />
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -3617,7 +2572,7 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
                   </td>
                 </tr>
               ) : (
-                filteredAnnouncements.map((row, idx) => {
+                paginatedAnnouncements.map((row, idx) => {
                   const IconComponent = row.icon;
                   const TypeIconComponent = row.typeIcon;
                   const isMenuOpen = menuAnnouncementId === row.id;
@@ -3723,13 +2678,36 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
         </div>
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-[#edf0ed] pt-4 text-xs text-[#64748b]">
-          <div>Showing 1 to {Math.min(filteredAnnouncements.length, 6)} of {displayAnnouncements.length} announcements</div>
+          <div>Showing {firstShown} to {lastShown} of {filteredAnnouncements.length} announcements</div>
           <div className="flex items-center gap-1.5">
-            <button className="grid h-8 w-8 place-items-center rounded-lg border border-[#e2e8f0] bg-white text-[#64748b] hover:bg-slate-50 transition">&lt;</button>
-            <button className="grid h-8 w-8 place-items-center rounded-lg bg-[#006b37] text-white font-bold shadow-sm">1</button>
-            <button className="grid h-8 w-8 place-items-center rounded-lg border border-[#e2e8f0] bg-white text-[#64748b] hover:bg-slate-50 transition">2</button>
-            <button className="grid h-8 w-8 place-items-center rounded-lg border border-[#e2e8f0] bg-white text-[#64748b] hover:bg-slate-50 transition">3</button>
-            <button className="grid h-8 w-8 place-items-center rounded-lg border border-[#e2e8f0] bg-white text-[#64748b] hover:bg-slate-50 transition">&gt;</button>
+            <button
+              type="button"
+              disabled={safePage === 1}
+              onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
+              aria-label="Previous page"
+              className="grid h-8 w-8 place-items-center rounded-lg border border-[#e2e8f0] bg-white text-[#64748b] hover:bg-slate-50 transition disabled:opacity-40"
+            >
+              &lt;
+            </button>
+            {Array.from({ length: totalPages }, (_, index) => index + 1).map((page) => (
+              <button
+                key={page}
+                type="button"
+                onClick={() => setCurrentPage(page)}
+                className={`grid h-8 w-8 place-items-center rounded-lg font-bold transition ${page === safePage ? "bg-[#006b37] text-white shadow-sm" : "border border-[#e2e8f0] bg-white text-[#64748b] hover:bg-slate-50"}`}
+              >
+                {page}
+              </button>
+            ))}
+            <button
+              type="button"
+              disabled={safePage === totalPages}
+              onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))}
+              aria-label="Next page"
+              className="grid h-8 w-8 place-items-center rounded-lg border border-[#e2e8f0] bg-white text-[#64748b] hover:bg-slate-50 transition disabled:opacity-40"
+            >
+              &gt;
+            </button>
           </div>
         </div>
       </section>
@@ -3862,20 +2840,20 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
               </div>
               <div>
                 <h3 className="text-lg font-extrabold text-[#111827]">Delete announcement?</h3>
-                <p className="text-xs text-[#64748b]">This will hide it from the app only.</p>
+                <p className="text-xs text-[#64748b]">This will permanently remove it from Firebase.</p>
               </div>
             </div>
 
             <div className="mt-5 rounded-xl border border-[#f3dada] bg-[#fff7f7] p-3 text-sm text-[#334155]">
               <div className="font-bold text-[#111827]">{announcementToDelete.title}</div>
-              <div className="mt-1 text-xs text-[#64748b]">Original Firebase record remains unchanged.</div>
+              <div className="mt-1 text-xs text-[#64748b]">This action cannot be undone.</div>
             </div>
 
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={() => setAnnouncementToDelete(null)} className="rounded-lg border border-[#dfe7e1] bg-white px-4 py-2.5 text-xs font-bold text-[#334155] hover:bg-slate-50 transition">
                 Cancel
               </button>
-              <button type="button" onClick={() => handleSoftDelete(announcementToDelete.id)} className="rounded-lg bg-[#dc2626] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#b91c1c] transition">
+              <button type="button" onClick={() => handleDeleteAnnouncement(announcementToDelete.id)} className="rounded-lg bg-[#dc2626] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#b91c1c] transition">
                 Yes, delete
               </button>
             </div>
@@ -4062,268 +3040,6 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
     </div>
   );
 }
-
-function RefinedSafetyAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }) {
-  const emptyForm = { title: "", message: "", type: "Information", priority: "Medium", status: "Published", scheduledAt: "" };
-  const [announcements, setAnnouncements] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const [searchTerm, setSearchTerm] = useState("");
-  const [statusFilter, setStatusFilter] = useState("All");
-  const [currentPage, setCurrentPage] = useState(1);
-  const [form, setForm] = useState(emptyForm);
-  const [editingId, setEditingId] = useState(null);
-  const [saving, setSaving] = useState(false);
-  const announcementEditorRef = useRef(null);
-  const pageSize = 6;
-
-  const plainText = useCallback((value = "") => value
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/p>|<\/div>|<\/li>/gi, "\n")
-    .replace(/<li[^>]*>/gi, "• ")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim(), []);
-
-  useEffect(() => {
-    if (!firebaseDatabase) {
-      setLoading(false);
-      setLoadError("Firebase is not configured.");
-      return undefined;
-    }
-    return onValue(dbRef(firebaseDatabase, "announcements"), (snapshot) => {
-      const value = snapshot.val() ?? {};
-      const now = Date.now();
-      setAnnouncements(Object.entries(value).map(([id, item]) => {
-        const scheduledAt = item?.scheduledAt ? Number(item.scheduledAt) : null;
-        const rawStatus = item?.status || "Published";
-        const status = rawStatus === "Archived" ? "Archived" : rawStatus === "Scheduled" || (scheduledAt && scheduledAt > now) ? "Scheduled" : "Published";
-        return {
-          id,
-          title: item?.title?.trim() || "Untitled announcement",
-          message: item?.description || item?.message || "",
-          preview: plainText(item?.description || item?.message || "No message provided."),
-          type: item?.type || "Information",
-          priority: item?.priority || "Medium",
-          status,
-          scheduledAt,
-          publishedAt: item?.publishedAt ? Number(item.publishedAt) : null,
-          createdAt: Number(item?.createdAt || 0),
-        };
-      }).sort((a, b) => b.createdAt - a.createdAt));
-      setLoading(false);
-      setLoadError("");
-    }, (error) => {
-      setLoading(false);
-      setLoadError(error?.message || "Unable to load announcements.");
-    });
-  }, [plainText]);
-
-  const filteredAnnouncements = useMemo(() => announcements.filter((announcement) => {
-    const query = searchTerm.trim().toLowerCase();
-    const matchesSearch = !query || [announcement.title, announcement.preview].some((value) => value.toLowerCase().includes(query));
-    return matchesSearch && (statusFilter === "All" || announcement.status === statusFilter);
-  }), [announcements, searchTerm, statusFilter]);
-
-  const totalPages = Math.max(1, Math.ceil(filteredAnnouncements.length / pageSize));
-  const safePage = Math.min(currentPage, totalPages);
-  const pageAnnouncements = filteredAnnouncements.slice((safePage - 1) * pageSize, safePage * pageSize);
-  const firstShown = filteredAnnouncements.length ? ((safePage - 1) * pageSize) + 1 : 0;
-  const lastShown = Math.min(safePage * pageSize, filteredAnnouncements.length);
-
-  useEffect(() => setCurrentPage(1), [searchTerm, statusFilter]);
-
-  const toLocalInput = (timestamp) => {
-    if (!timestamp) return "";
-    const date = new Date(timestamp);
-    const local = new Date(date.getTime() - (date.getTimezoneOffset() * 60000));
-    return local.toISOString().slice(0, 16);
-  };
-
-  const closeForm = () => {
-    setAnnouncementFormOpen(false);
-    setEditingId(null);
-    setForm(emptyForm);
-  };
-
-  const openView = (announcement) => {
-    setEditingId(announcement.id);
-    setForm({
-      title: announcement.title,
-      message: plainText(announcement.message),
-      type: announcement.type,
-      priority: announcement.priority,
-      status: announcement.status === "Scheduled" ? "Scheduled" : "Published",
-      scheduledAt: toLocalInput(announcement.scheduledAt),
-    });
-    setAnnouncementFormOpen(true);
-  };
-
-  useEffect(() => {
-    if (announcementFormOpen && !editingId) {
-      setForm(emptyForm);
-      window.requestAnimationFrame(() => {
-        if (announcementEditorRef.current) announcementEditorRef.current.innerHTML = "";
-      });
-    }
-  }, [announcementFormOpen, editingId]);
-
-  const applyAnnouncementFormat = (command) => {
-    const editor = announcementEditorRef.current;
-    if (!editor) return;
-    editor.focus();
-    document.execCommand(command, false, null);
-    setForm((current) => ({ ...current, message: editor.innerHTML }));
-  };
-
-  const saveAnnouncement = async (event) => {
-    event.preventDefault();
-    if (editingId) {
-      closeForm();
-      return;
-    }
-    const title = form.title.trim();
-    const message = form.message.trim();
-    if (!title || !message) {
-      toast.error("Announcement title and message are required.");
-      return;
-    }
-    const scheduledAt = form.status === "Scheduled" ? new Date(form.scheduledAt).getTime() : null;
-    if (form.status === "Scheduled" && (!form.scheduledAt || !Number.isFinite(scheduledAt))) {
-      toast.error("Select a valid schedule date and time.");
-      return;
-    }
-    if (!firebaseDatabase) return;
-
-    setSaving(true);
-    try {
-      const now = Date.now();
-      const payload = {
-        title,
-        description: message,
-        type: form.type,
-        priority: form.priority,
-        status: form.status,
-        scheduledAt,
-        publishedAt: form.status === "Published" ? now : null,
-      };
-      if (editingId) {
-        await update(dbRef(firebaseDatabase, `announcements/${editingId}`), payload);
-        toast.success("Announcement updated");
-      } else {
-        await set(push(dbRef(firebaseDatabase, "announcements")), { ...payload, createdAt: now });
-        toast.success(form.status === "Scheduled" ? "Announcement scheduled" : "Announcement published");
-      }
-      closeForm();
-    } catch (error) {
-      toast.error("Unable to save announcement", { description: error?.message || "Please try again." });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const changeArchiveState = async (announcement) => {
-    const restoring = announcement.status === "Archived";
-    const confirmed = window.confirm(restoring ? `Restore “${announcement.title}”?` : `Archive “${announcement.title}”? Residents will no longer see it as active.`);
-    if (!confirmed || !firebaseDatabase) return;
-    try {
-      const nextStatus = restoring && announcement.scheduledAt && announcement.scheduledAt > Date.now() ? "Scheduled" : restoring ? "Published" : "Archived";
-      await update(dbRef(firebaseDatabase, `announcements/${announcement.id}`), {
-        status: nextStatus,
-        archivedAt: restoring ? null : Date.now(),
-        publishedAt: nextStatus === "Published" ? (announcement.publishedAt || Date.now()) : announcement.publishedAt,
-      });
-      toast.success(restoring ? "Announcement restored" : "Announcement archived");
-      if (editingId === announcement.id) closeForm();
-    } catch (error) {
-      toast.error("Unable to update announcement", { description: error?.message || "Please try again." });
-    }
-  };
-
-  const statusClasses = (status) => status === "Published"
-    ? "border-[#b9dfc7] bg-[#eff8f2] text-[#166534]"
-    : status === "Scheduled"
-      ? "border-[#cddbd1] bg-[#f4f7f5] text-[#315c40]"
-      : "border-[#d8dde0] bg-[#f6f7f7] text-[#59636a]";
-
-  const announcementDate = (announcement) => {
-    const timestamp = announcement.status === "Scheduled" ? announcement.scheduledAt : announcement.publishedAt || announcement.createdAt;
-    if (!timestamp) return { label: announcement.status === "Scheduled" ? "Scheduled" : "Published", value: "Date unavailable" };
-    return {
-      label: announcement.status === "Scheduled" ? "Scheduled" : announcement.status === "Archived" ? "Originally published" : "Published",
-      value: new Date(timestamp).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }),
-    };
-  };
-
-  return (
-    <div className="safety-announcements-page space-y-6">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        {[
-          ["Published", announcements.filter((item) => item.status === "Published").length, "Visible to residents", Send],
-          ["Scheduled", announcements.filter((item) => item.status === "Scheduled").length, "Set to publish later", Clock],
-        ].map(([label, value, description, Icon]) => (
-          <div key={label} className="flex min-h-[104px] items-center gap-4 rounded-xl border border-[#dfe7e1] bg-white p-5 shadow-[0_2px_8px_rgba(20,61,42,0.03)]">
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-[#edf6f0] text-[#176b3a]"><Icon size={21} /></span>
-            <div><p className="text-2xl font-bold tracking-tight text-[#17211b]">{value}</p><p className="text-sm font-semibold text-[#34433a]">{label}</p><p className="mt-0.5 text-xs text-[#718078]">{description}</p></div>
-          </div>
-        ))}
-      </div>
-
-      <section className="rounded-xl border border-[#dfe7e1] bg-white p-4 shadow-[0_4px_14px_rgba(20,61,42,0.03)] sm:p-6">
-        <div className="mb-5"><h2 className="text-lg font-bold text-[#17211b]">Announcements</h2><p className="mt-1 text-xs text-[#718078]">{announcements.length} {announcements.length === 1 ? "announcement" : "announcements"}</p></div>
-        <div className="flex flex-wrap gap-3 border-b border-[#edf0ed] pb-5">
-          <label className="flex min-w-[220px] flex-1 items-center gap-2 rounded-lg border border-[#dfe6e1] px-3.5 py-2 text-[#64748b] shadow-sm"><Search size={16} /><input value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Search announcements" aria-label="Search announcements" className="w-full bg-transparent text-xs text-[#334155] outline-none placeholder:text-[#94a3b8]" /></label>
-          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter announcements by status" className="rounded-lg border border-[#dfe6e1] bg-white px-3 py-2 text-xs font-medium text-[#475569] shadow-sm outline-none"><option value="All">All statuses</option><option>Published</option><option>Scheduled</option><option>Archived</option></select>
-        </div>
-
-        {loading ? <div className="py-12 text-center text-sm text-[#718078]">Loading announcements…</div> : loadError ? <div className="my-5 rounded-xl border border-[#fecaca] bg-[#fef2f2] p-4 text-sm text-[#991b1b]">{loadError}</div> : !pageAnnouncements.length ? <div className="py-12 text-center"><Megaphone size={24} className="mx-auto text-[#87a091]" /><p className="mt-3 text-sm font-semibold text-[#34433a]">No announcements found</p><p className="mt-1 text-xs text-[#718078]">Create an announcement or adjust the current filters.</p></div> : (
-          <div className="divide-y divide-[#edf0ed]">
-            {pageAnnouncements.map((announcement) => {
-              const date = announcementDate(announcement);
-              return <article key={announcement.id} className="grid gap-4 py-5 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center">
-                <div className="flex min-w-0 gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#edf6f0] text-[#176b3a]"><Megaphone size={18} /></span><div className="min-w-0"><h3 className="font-bold text-[#1e293b]">{announcement.title}</h3><p className="mt-1 line-clamp-2 max-w-2xl text-xs leading-5 text-[#64748b]">{announcement.preview || "No message provided."}</p></div></div>
-                <div className="sm:min-w-[170px]"><span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${statusClasses(announcement.status)}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{announcement.status}</span><p className="mt-2 text-[10px] font-semibold uppercase tracking-wide text-[#8a9690]">{date.label}</p><p className="mt-0.5 text-xs text-[#526057]">{date.value}</p></div>
-                <button onClick={() => openView(announcement)} className="justify-self-start rounded-lg border border-[#bdd4c5] px-3 py-2 text-xs font-semibold text-[#176b3a] transition hover:bg-[#edf6f0] sm:justify-self-end">View Announcement</button>
-              </article>;
-            })}
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#edf0ed] pt-4 text-xs text-[#64748b]">
-          <p>Showing {firstShown} to {lastShown} of {filteredAnnouncements.length} announcements</p>
-          <div className="flex gap-1.5"><button disabled={safePage === 1} onClick={() => setCurrentPage((page) => Math.max(1, page - 1))} aria-label="Previous page" className="grid h-8 w-8 place-items-center rounded-lg border border-[#e2e8f0] disabled:opacity-40">&lt;</button>{Array.from({ length: totalPages }, (_, index) => index + 1).map((page) => <button key={page} onClick={() => setCurrentPage(page)} className={`grid h-8 w-8 place-items-center rounded-lg font-semibold ${page === safePage ? "bg-[#176b3a] text-white" : "border border-[#e2e8f0] bg-white"}`}>{page}</button>)}<button disabled={safePage === totalPages} onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))} aria-label="Next page" className="grid h-8 w-8 place-items-center rounded-lg border border-[#e2e8f0] disabled:opacity-40">&gt;</button></div>
-        </div>
-      </section>
-
-      {announcementFormOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f1f17]/45 p-4" onMouseDown={(event) => event.target === event.currentTarget && closeForm()}>
-        <div role="dialog" aria-modal="true" aria-labelledby="announcement-form-title" className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[#dfe7e1] bg-white shadow-2xl">
-          <header className="sticky top-0 z-10 flex items-start justify-between border-b border-[#e8eeea] bg-white px-5 py-4 sm:px-6"><div><p className="text-xs font-semibold uppercase tracking-wide text-[#176b3a]">Safety announcement</p><h2 id="announcement-form-title" className="mt-1 text-xl font-bold text-[#17211b]">{editingId ? "Announcement details" : "New announcement"}</h2></div><button type="button" onClick={closeForm} aria-label="Close announcement form" className="grid h-9 w-9 place-items-center rounded-lg text-[#64748b] hover:bg-[#f1f5f2]"><X size={19} /></button></header>
-          <form onSubmit={saveAnnouncement} data-read-only={editingId ? "true" : "false"} className="announcement-form space-y-5 p-5 sm:p-6">
-            <label className="block text-sm font-semibold text-[#34433a]">Announcement Title <span className="text-[#b42318]">*</span><input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} required disabled={Boolean(editingId)} className="mt-2 w-full rounded-xl border border-[#d9e1dc] px-3.5 py-3 text-sm font-normal outline-none focus:border-[#176b3a] focus:ring-2 focus:ring-[#176b3a]/10 disabled:bg-[#f8faf9] disabled:text-[#34433a]" placeholder="Enter a clear announcement title" /></label>
-            {editingId ? <div><p className="text-sm font-semibold text-[#34433a]">Message</p><div className="rich-text-content mt-2 min-h-[120px] rounded-xl border border-[#d9e1dc] bg-[#f8faf9] px-3.5 py-3 text-sm leading-6 text-[#34433a]" dangerouslySetInnerHTML={{ __html: form.message || "No message provided." }} /></div> : <div><p className="text-sm font-semibold text-[#34433a]">Message <span className="text-[#b42318]">*</span></p><div className="mt-2 flex gap-2 rounded-t-xl border border-b-0 border-[#d9e1dc] bg-[#f8faf9] p-2"><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => applyAnnouncementFormat("bold")} aria-label="Bold" className="grid h-8 w-8 place-items-center rounded-lg border border-[#d9e1dc] bg-white text-sm font-bold text-[#34433a] hover:bg-[#edf6f0]">B</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => applyAnnouncementFormat("italic")} aria-label="Italic" className="grid h-8 w-8 place-items-center rounded-lg border border-[#d9e1dc] bg-white text-sm italic text-[#34433a] hover:bg-[#edf6f0]">I</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => applyAnnouncementFormat("insertUnorderedList")} aria-label="Bullet list" className="grid h-8 w-8 place-items-center rounded-lg border border-[#d9e1dc] bg-white text-base text-[#34433a] hover:bg-[#edf6f0]">•</button><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => applyAnnouncementFormat("insertOrderedList")} aria-label="Numbered list" className="grid h-8 w-8 place-items-center rounded-lg border border-[#d9e1dc] bg-white text-sm text-[#34433a] hover:bg-[#edf6f0]">1.</button></div><div ref={announcementEditorRef} contentEditable suppressContentEditableWarning onInput={(event) => setForm((current) => ({ ...current, message: event.currentTarget.innerHTML }))} className="min-h-[180px] rounded-b-xl border border-[#d9e1dc] px-3.5 py-3 text-sm leading-6 text-[#26332b] outline-none focus:border-[#176b3a] focus:ring-2 focus:ring-[#176b3a]/10" data-placeholder="Write the safety information residents need to know" /></div>}
-            <div className="grid gap-4 sm:grid-cols-2"><label className="text-sm font-semibold text-[#34433a]">Announcement Type <span className="text-xs font-normal text-[#8a9690]">(optional)</span><select value={form.type} disabled={Boolean(editingId)} onChange={(event) => setForm((current) => ({ ...current, type: event.target.value }))} className="mt-2 w-full rounded-xl border border-[#d9e1dc] bg-white px-3.5 py-3 text-sm font-normal outline-none focus:border-[#176b3a] disabled:bg-[#f8faf9]"><option>Weather Advisory</option><option>Safety Reminder</option><option>System Update</option><option>Information</option><option>Event</option></select></label><label className="text-sm font-semibold text-[#34433a]">Priority <span className="text-xs font-normal text-[#8a9690]">(optional)</span><select value={form.priority} disabled={Boolean(editingId)} onChange={(event) => setForm((current) => ({ ...current, priority: event.target.value }))} className="mt-2 w-full rounded-xl border border-[#d9e1dc] bg-white px-3.5 py-3 text-sm font-normal outline-none focus:border-[#176b3a] disabled:bg-[#f8faf9]"><option>High</option><option>Medium</option><option>Low</option></select></label></div>
-            {!editingId && <fieldset><legend className="text-sm font-semibold text-[#34433a]">Publish Options</legend><div className="mt-2 grid grid-cols-2 gap-2">{["Published", "Scheduled"].map((status) => <button key={status} type="button" onClick={() => setForm((current) => ({ ...current, status }))} className={`rounded-xl border px-4 py-3 text-sm font-semibold ${form.status === status ? "border-[#176b3a] bg-[#edf6f0] text-[#176b3a] ring-1 ring-[#176b3a]" : "border-[#d9e1dc] text-[#59665e]"}`}>{status === "Published" ? "Publish Now" : "Schedule"}</button>)}</div></fieldset>}
-            {!editingId && form.status === "Scheduled" && <label className="block text-sm font-semibold text-[#34433a]">Schedule date and time <input type="datetime-local" value={form.scheduledAt} onChange={(event) => setForm((current) => ({ ...current, scheduledAt: event.target.value }))} required className="mt-2 w-full rounded-xl border border-[#d9e1dc] px-3.5 py-3 text-sm font-normal outline-none focus:border-[#176b3a]" /></label>}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e8eeea] pt-5"><div>{editingId && <button type="button" onClick={() => changeArchiveState(announcements.find((item) => item.id === editingId))} className="rounded-lg border border-[#d9e1dc] px-4 py-2.5 text-sm font-semibold text-[#59636a] hover:bg-[#f6f7f7]">{announcements.find((item) => item.id === editingId)?.status === "Archived" ? "Restore" : "Archive"}</button>}</div><div className="flex gap-3"><button type="button" onClick={closeForm} className="rounded-lg border border-[#d9e1dc] px-4 py-2.5 text-sm font-semibold text-[#526057] hover:bg-[#f7f9f8]">Cancel</button><button type="submit" disabled={saving} className="rounded-lg bg-[#176b3a] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#11542d] disabled:opacity-60">{saving ? "Saving…" : editingId ? "Save Changes" : form.status === "Scheduled" ? "Schedule Announcement" : "Publish Announcement"}</button></div></div>
-          </form>
-        </div>
-      </div>}
-    </div>
-  );
-}
-
-function DataPage({ kind }) {
-  const config = kind === "incidents" ? { stats: [["Total Reports", "18", "blue"], ["Pending", "6", "amber"], ["In Progress", "9", "blue"], ["Resolved", "12", "green"]], rows: incidentRows, headers: ["Report ID", "Incident Type", "Location", "Reported By", "Date & Time", "Status", "Actions"] } : { stats: [["Total Announcements", "12", "green"], ["Published", "5", "blue"], ["Scheduled", "3", "amber"], ["Archived", "4", "purple"]], rows: announcementRows, headers: ["Announcement", "Type", "Priority", "Status", "Published / Scheduled", "Actions"] };
-  return <div className="space-y-5"><div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">{config.stats.map(([label, value, tone]) => <MetricCard key={label} icon={tone === "red" ? AlertTriangle : tone === "amber" ? AlertTriangle : tone === "blue" ? Info : tone === "purple" ? ClipboardList : ShieldCheck} tone={tone} label={label} value={value} sub={kind === "incidents" ? "Community records" : "All time"} />)}</div><section className="rounded-xl border border-[#e4e8e5] bg-white p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div className="flex flex-1 items-center gap-2 rounded-lg border border-[#dfe6e1] px-3 py-2 text-[#8b9690]"><Search size={15} /><input className="w-full bg-transparent text-xs outline-none placeholder:text-[#aab2ad]" placeholder={`Search ${kind}...`} /></div><div className="flex gap-2"><select className="rounded-lg border border-[#dfe6e1] bg-white px-3 py-2 text-[0.62rem] text-[#66766d]"><option>All Status</option><option>Pending</option><option>Resolved</option></select><button className="flex items-center gap-2 rounded-lg bg-[#087442] px-3 py-2 text-[0.62rem] font-bold text-white"><CalendarDays size={13} /> Date range</button></div></div><div className="mt-5 overflow-x-auto"><div className="grid min-w-[760px] gap-3 border-b border-[#e5e9e6] px-4 py-3 text-[0.58rem] font-extrabold uppercase tracking-[0.08em] text-[#7c8881] grid-cols-[1.1fr_1.25fr_1fr_1fr_1.25fr_0.8fr_0.4fr]">{config.headers.map((header) => <span key={header}>{header}</span>)}</div>{config.rows.map((row) => <div key={row[0]} className="grid min-w-[760px] items-center gap-3 border-b border-[#f0f2f0] px-4 py-3 text-[0.63rem] text-[#5f6e65] grid-cols-[1.1fr_1.25fr_1fr_1fr_1.25fr_0.8fr_0.4fr]"><span className="font-extrabold text-[#3a4d42]">{row[0]}</span><span>{row[1]}</span><span>{row[2]}</span><span className={`font-bold ${row[3] === "CRITICAL" || row[3] === "High" ? "text-[#d84955]" : row[3] === "WARNING" || row[3] === "Medium" ? "text-[#bd7b0a]" : "text-[#2a80c8]"}`}>{row[3]}</span><span><span className={`rounded-md px-2 py-1 text-[0.55rem] font-bold ${row[4] === "New" || row[4] === "Pending" ? "bg-[#fff1d6] text-[#b57709]" : row[4] === "Resolved" ? "bg-[#e3f5e9] text-[#22814c]" : "bg-[#e4efff] text-[#2874cf]"}`}>{row[4]}</span></span><span>{row[5]}</span><button className="grid h-7 w-7 place-items-center rounded-lg border border-[#e0e7e1] text-[#6d7c72] hover:bg-[#f2f8f3]"><Eye size={13} /></button></div>)}</div></section></div>;
-}
-
-function ProfilePage() { return <div className="max-w-2xl rounded-xl border border-[#e4e8e5] bg-white p-6"><div className="flex items-center gap-4 border-b border-[#edf0ed] pb-5"><div className="grid h-16 w-16 place-items-center rounded-full bg-[#e0f1e7] text-[#087442]"><UserRound size={28} /></div><div><h2 className="text-lg font-extrabold text-[#27352f]">BDRRMC Admin</h2><p className="text-xs text-[#7e8983]">Administrator · Barangay Malinao, Ormoc City</p></div></div><div className="mt-6 grid gap-4 sm:grid-cols-2"><label className="text-xs font-bold text-[#65746c]">Full name<input className="mt-2 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm font-normal outline-none focus:border-[#087442]" value="BDRRMC Admin" readOnly /></label><label className="text-xs font-bold text-[#65746c]">Email address<input className="mt-2 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm font-normal outline-none focus:border-[#087442]" value="admin@slopesense.demo" readOnly /></label></div><button className="mt-6 rounded-lg bg-[#087442] px-4 py-2.5 text-xs font-bold text-white">Save changes</button></div>; }
 
 const psgcLocationCache = {
   citiesPromise: null,
@@ -5862,8 +4578,8 @@ export default function Home() {
 
       setLiveSensors(nextSensors);
 
-      const soilTriggered = Object.keys(nextSensors.soil).length > 0 && hasNumericReading(nextSensors.soil.moisturePercent) && Number(nextSensors.soil.moisturePercent) >= 70;
-      const rainTriggered = Object.keys(nextSensors.rain).length > 0 && (Number(nextSensors.rain.rawValue) > 0 || String(nextSensors.rain.level).toLowerCase() !== "dry");
+      const soilTriggered = Object.keys(nextSensors.soil).length > 0 && hasNumericReading(nextSensors.soil.moisturePercent) && Number(nextSensors.soil.moisturePercent) >= sensorThresholds.soilWarning;
+      const rainTriggered = Object.keys(nextSensors.rain).length > 0 && (Number(nextSensors.rain.rawValue) >= sensorThresholds.rainAdvisory || String(nextSensors.rain.level).toLowerCase() !== "dry");
       const tiltTriggered = Boolean(nextSensors.tilt.tiltDetected);
       const vibrationTriggered = Boolean(nextSensors.vibration.vibrationDetected);
       const alertCount = (soilTriggered ? 1 : 0) + (rainTriggered ? 1 : 0) + (tiltTriggered ? 1 : 0) + (vibrationTriggered ? 1 : 0);
@@ -5916,7 +4632,7 @@ export default function Home() {
     });
 
     return () => unsubscribe();
-  }, [addNotification, authUser, selectedDeviceId, pairedDevices]);
+  }, [addNotification, authUser, selectedDeviceId, pairedDevices, sensorThresholds]);
 
   useEffect(() => {
     if (!firebaseDatabase || !authUser) return undefined;
@@ -6216,7 +4932,7 @@ export default function Home() {
                     sensorData={sensorData}
                     hasPairedDevice={hasPairedDevice}
                     activeAlertCount={hasPairedDevice ? liveNotificationCount : 0}
-                    liveAlerts={buildLiveAlertsFromSensors(displayedLiveSensors, alertLocation)}
+                    liveAlerts={buildLiveAlertsFromSensors(displayedLiveSensors, alertLocation, sensorThresholds)}
                     incidentReports={dashboardIncidentReports}
                     pairedDevices={pairedDevices}
                     selectedDeviceId={selectedDeviceId}
@@ -6235,13 +4951,14 @@ export default function Home() {
                 )}
                 {page === "alerts" && (
                   <SimplifiedAlertsPage
-                    liveSensors={liveSensors}
+                    liveSensors={displayedLiveSensors}
                     profile={profile}
-                    sensorHistory={sensorHistory}
+                    sensorHistory={displayedSensorHistory}
                     setPage={setPage}
                     pairedDevices={pairedDevices}
                     selectedDeviceId={selectedDeviceId}
                     onSelectDeviceId={setSelectedDeviceId}
+                    sensorThresholds={sensorThresholds}
                   />
                 )}
                 {page === "incidents" && (
