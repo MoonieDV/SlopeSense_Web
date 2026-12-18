@@ -963,8 +963,29 @@ const getReportTimestamp = (item = {}) => {
 const getHistoryValue = (type, record = {}, thresholds = defaultSensorThresholds) => {
   if (type === "soil") return getCalibratedSoilPercent(record, thresholds) ?? Number(record.value ?? 0);
   if (type === "rain") return getCalibratedRainPercent(record, thresholds) ?? 0;
-  if (type === "tilt") return getDetectionState(record, ["tiltDetected", "detected", "value", "level", "status"]) ? 1 : 0;
-  return getDetectionState(record, ["vibrationDetected", "detected", "value", "level", "status"]) ? 1 : 0;
+  if (type === "tilt") {
+    const angleCandidate = record.tiltChange ?? record.angle ?? record.tiltAngle ?? record.changeX ?? record.changeY;
+    if (hasNumericReading(angleCandidate)) {
+      return Number(Math.abs(Number(angleCandidate)).toFixed(1));
+    }
+    if (hasNumericReading(record.value) && Number(record.value) > 1) {
+      return Number(Math.abs(Number(record.value)).toFixed(1));
+    }
+    return getDetectionState(record, ["tiltDetected", "detected", "level", "status", "value"])
+      ? Number(thresholds.tiltWarning ?? 5)
+      : 0;
+  }
+  if (
+    record.vibrationDetected === undefined &&
+    record.detected === undefined &&
+    record.level === undefined &&
+    record.status === undefined &&
+    hasNumericReading(record.value) &&
+    Number(record.value) > 1
+  ) {
+    return Number(record.value) >= Number(thresholds.vibrationAdvisory ?? 300) ? 1 : 0;
+  }
+  return getDetectionState(record, ["vibrationDetected", "detected", "level", "status", "value"]) ? 1 : 0;
 };
 
 const inferSensorTypeFromRecord = (record = {}) => {
@@ -1084,7 +1105,7 @@ const mergeSensorHistories = (stored = {}, live = {}) =>
   );
 
 function ReferenceChart({ type, records = [], thresholds = defaultSensorThresholds }) {
-  const isEventType = type === "tilt" || type === "vibration";
+  const isVibration = type === "vibration";
   const values = useMemo(() => {
     const mapped = records
       .map((record) => ({
@@ -1096,6 +1117,10 @@ function ReferenceChart({ type, records = [], thresholds = defaultSensorThreshol
       .map((item, idx) => ({ ...item, idx }));
     return mapped;
   }, [records, type, thresholds]);
+
+  const maxDataValue = values.reduce((max, item) => Math.max(max, item.value), 0);
+  const tiltMax = Math.max(15, Number(thresholds.tiltEvacuation || 10), Math.ceil(maxDataValue * 1.2));
+  const tiltMid = Math.round(tiltMax / 2);
 
   const config = {
     soil: {
@@ -1117,22 +1142,22 @@ function ReferenceChart({ type, records = [], thresholds = defaultSensorThreshol
       formatVal: (val) => `${val}%`,
     },
     tilt: {
-      title: "Slope Movement Events",
-      label: "Stable / Detected",
+      title: "Slope Movement",
+      label: "Tilt Angle (°)",
       color: "#7c3aed",
-      max: 1,
-      ticks: [0, 1],
-      formatY: (val) => (val >= 1 ? "Detected" : "Stable"),
-      formatVal: (val) => (val >= 1 ? "Detected" : "Stable"),
+      max: tiltMax,
+      ticks: [0, tiltMid, tiltMax],
+      formatY: (val) => `${val}°`,
+      formatVal: (val) => `${Number(Number(val).toFixed(1))}°`,
     },
     vibration: {
       title: "Ground Vibration Events",
-      label: "Stable / Detected",
+      label: "0 = Stable · 1 = Detected",
       color: "#dc2626",
       max: 1,
       ticks: [0, 1],
-      formatY: (val) => (val >= 1 ? "Detected" : "Stable"),
-      formatVal: (val) => (val >= 1 ? "Detected" : "Stable"),
+      formatY: (val) => (val >= 1 ? "1" : "0"),
+      formatVal: (val) => (val >= 1 ? "1 (Detected)" : "0 (Stable)"),
     },
   }[type];
 
@@ -1174,7 +1199,7 @@ function ReferenceChart({ type, records = [], thresholds = defaultSensorThreshol
       ) : (
         <div className="mt-3 h-[175px] w-full min-w-0">
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={values} margin={{ top: 8, right: 10, left: isEventType ? 2 : -8, bottom: 2 }}>
+            <AreaChart data={values} margin={{ top: 8, right: 10, left: -8, bottom: 2 }}>
               <defs>
                 <linearGradient id={`chart-grad-${type}`} x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor={config.color} stopOpacity={0.22} />
@@ -1200,7 +1225,7 @@ function ReferenceChart({ type, records = [], thresholds = defaultSensorThreshol
                 tick={{ fontSize: 10, fill: "#718078" }}
                 axisLine={false}
                 tickLine={false}
-                width={isEventType ? 54 : 42}
+                width={isVibration ? 28 : 42}
               />
               <Tooltip
                 labelFormatter={(idx) => {
@@ -1313,12 +1338,15 @@ const buildEnvironmentalEvents = (history = {}, thresholds = defaultSensorThresh
   ["tilt", "vibration"].forEach((type) => {
     let previouslyDetected = false;
     (history[type] ?? []).forEach((record) => {
-      const detected = getHistoryValue(type, record) === 1;
+      const val = getHistoryValue(type, record, thresholds);
+      const detected = type === "tilt"
+        ? (val >= Number(thresholds.tiltAdvisory ?? 2) || getDetectionState(record, ["tiltDetected", "detected", "level", "status"]))
+        : val === 1;
       if (detected && !previouslyDetected) {
         events.push({
           timestamp: getHistoryTimestamp(record),
           event: type === "tilt" ? "Slope movement detected" : "Ground vibration detected",
-          reading: "Detected",
+          reading: type === "tilt" && val > 0 ? `${val}° · Detected` : "1 (Detected)",
           status: "WARNING",
         });
       }
@@ -5413,13 +5441,14 @@ export default function Home() {
       }
       if (Object.keys(nextSensors.tilt).length > 0 && nextSensors.tilt.tiltDetected) {
         const ts = nextSensors.tilt.updatedAt || Date.now();
-        const sig = `${selectedDeviceId}|${Boolean(nextSensors.tilt.tiltDetected)}|${ts}`;
+        const sig = `${selectedDeviceId}|${nextSensors.tilt.tiltChange}|${Boolean(nextSensors.tilt.tiltDetected)}|${ts}`;
         if (lastLiveHistorySignatureRef.current.tilt !== sig) {
           lastLiveHistorySignatureRef.current.tilt = sig;
           liveEntriesToAppend.tilt = {
             deviceId: selectedDeviceId,
             timestamp: ts,
             tiltDetected: true,
+            tiltChange: Number(nextSensors.tilt.tiltChange ?? 0),
           };
         }
       }
