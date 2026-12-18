@@ -1135,12 +1135,14 @@ function ReferenceChart({ type, records = [], thresholds = defaultSensorThreshol
 
     if (liveSensor && Object.keys(liveSensor).length > 0 && !isSensorOffline(liveSensor)) {
       const liveVal = liveSensor.vibrationDetected ? 1 : 0;
-      const liveTs = Math.max(
-        getSensorTimestamp(liveSensor) || Number(liveSensor.lastSeenAt) || Date.now(),
-        (withBaseline.at(-1)?.timestamp ?? 0) + 1000
-      );
-      if (withBaseline.length === 0 || withBaseline.at(-1).value !== liveVal || liveTs - withBaseline.at(-1).timestamp > 5000) {
-        withBaseline.push({ timestamp: liveTs, value: liveVal });
+      if (withBaseline.length > 0 || liveVal === 1) {
+        const liveTs = Math.max(
+          getSensorTimestamp(liveSensor) || Number(liveSensor.lastSeenAt) || Date.now(),
+          (withBaseline.at(-1)?.timestamp ?? 0) + 1000
+        );
+        if (withBaseline.length === 0 || withBaseline.at(-1).value !== liveVal || liveTs - withBaseline.at(-1).timestamp > 5000) {
+          withBaseline.push({ timestamp: liveTs, value: liveVal });
+        }
       }
     }
 
@@ -5581,11 +5583,11 @@ export default function Home() {
           };
         }
       }
-      if (Object.keys(nextSensors.vibration).length > 0) {
+      if (Object.keys(nextSensors.vibration).length > 0 && !isSensorOffline(nextSensors.vibration)) {
         const detected = Boolean(nextSensors.vibration.vibrationDetected);
         const ts = nextSensors.vibration.updatedAt || nextSensors.vibration.lastSeenAt || Date.now();
         const sig = `${selectedDeviceId}|${detected}|${ts}`;
-        if (lastLiveHistorySignatureRef.current.vibration !== sig) {
+        if (lastLiveHistorySignatureRef.current.vibration !== sig && (detected || lastLiveHistorySignatureRef.current.vibration)) {
           lastLiveHistorySignatureRef.current.vibration = sig;
           liveEntriesToAppend.vibration = {
             deviceId: selectedDeviceId,
