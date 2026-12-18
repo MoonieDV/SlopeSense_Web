@@ -161,7 +161,7 @@ const isSensorOffline = (sensor = {}) => {
   return !Number.isFinite(lastSeenAt) || lastSeenAt <= 0 || Date.now() - lastSeenAt > SENSOR_HEARTBEAT_TIMEOUT_MS;
 };
 
-const defaultSensorThresholds = { soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 30, rainTrigger: 60, rainEvacuation: 80, rainDryRaw: 0, rainWetRaw: 4095, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800 };
+const defaultSensorThresholds = { soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 30, rainTrigger: 60, rainEvacuation: 80, rainDryRaw: 0, rainWetRaw: 4095, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800, vibrationEnabled: true, vibrationAlertLevel: "CAUTION" };
 
 const getThresholdState = (value, advisory, warning, evacuation) => value >= evacuation ? "DANGER" : value >= warning ? "WARNING" : value >= advisory ? "CAUTION" : "NORMAL";
 const getRainState = (value, thresholds) => getThresholdState(value, thresholds.rainAdvisory, thresholds.rainTrigger, thresholds.rainEvacuation);
@@ -240,11 +240,10 @@ const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds)
   const soilWarning = hasSoilReading && soilState !== "NORMAL";
   const rainWarning = hasRainReading && rainState !== "NORMAL";
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "level", "value", "status"]);
-  const vibrationDetected = getDetectionState(vibration, ["vibrationDetected", "detected", "level", "value", "status"]);
-  // Tilt and vibration are event detectors: once movement is detected, the
-  // card should indicate caution rather than escalate the label to danger.
+  const vibrationEnabled = thresholds.vibrationEnabled !== false;
+  const vibrationDetected = vibrationEnabled && getDetectionState(vibration, ["vibrationDetected", "detected", "level", "status", "value"]);
   const tiltState = tiltDetected ? "CAUTION" : "NORMAL";
-  const vibrationState = vibrationDetected ? "CAUTION" : "NORMAL";
+  const vibrationState = vibrationDetected ? (thresholds.vibrationAlertLevel || "CAUTION") : "NORMAL";
   const soilOffline = isSensorOffline(soil) || !hasSoilReading;
   const rainOffline = isSensorOffline(rain) || !hasRainReading;
   const tiltOffline = isSensorOffline(tilt);
@@ -316,9 +315,10 @@ const buildMonitoringSensorData = (liveSensors = {}, thresholds = defaultSensorT
   const soilWarning = hasSoilReading && soilState !== "NORMAL";
   const rainWarning = hasRainReading && rainState !== "NORMAL";
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "level", "value", "status"]);
-  const vibrationDetected = getDetectionState(vibration, ["vibrationDetected", "detected", "level", "value", "status"]);
+  const vibrationEnabled = thresholds.vibrationEnabled !== false;
+  const vibrationDetected = vibrationEnabled && getDetectionState(vibration, ["vibrationDetected", "detected", "level", "status", "value"]);
   const tiltState = tiltDetected ? "CAUTION" : "NORMAL";
-  const vibrationState = vibrationDetected ? "CAUTION" : "NORMAL";
+  const vibrationState = vibrationDetected ? (thresholds.vibrationAlertLevel || "CAUTION") : "NORMAL";
   const soilOffline = isSensorOffline(soil) || !hasSoilReading;
   const rainOffline = isSensorOffline(rain) || !hasRainReading;
   const tiltOffline = isSensorOffline(tilt);
@@ -855,7 +855,8 @@ function MonitoringThresholdGuide({
   rainTrigger = 60,
   rainEvacuation = 80,
   tiltWarning = 5,
-  vibrationWarning = 600,
+  vibrationEnabled = true,
+  vibrationAlertLevel = "CAUTION",
 }) {
   const groups = [
     {
@@ -884,7 +885,9 @@ function MonitoringThresholdGuide({
       ranges: [
         "Stable - No movement detected",
         `Tilt threshold - ${tiltWarning}° change`,
-        `Vibration threshold - ${vibrationWarning} raw`,
+        vibrationEnabled
+          ? `Vibration (SW-420) - 0 (Off) Normal · 1 (On) ${vibrationAlertLevel}`
+          : "Vibration (SW-420) - Alerts disabled (Off)",
       ],
     },
   ];
@@ -1104,7 +1107,7 @@ const mergeSensorHistories = (stored = {}, live = {}) =>
     })
   );
 
-function ReferenceChart({ type, records = [], thresholds = defaultSensorThresholds }) {
+function ReferenceChart({ type, records = [], thresholds = defaultSensorThresholds, liveSensor = null }) {
   const isVibration = type === "vibration";
   const values = useMemo(() => {
     const mapped = records
@@ -1113,10 +1116,36 @@ function ReferenceChart({ type, records = [], thresholds = defaultSensorThreshol
         value: getHistoryValue(type, record, thresholds),
       }))
       .filter((item) => item.timestamp > 0)
-      .slice(-80)
-      .map((item, idx) => ({ ...item, idx }));
-    return mapped;
-  }, [records, type, thresholds]);
+      .slice(-80);
+
+    if (!isVibration) {
+      return mapped.map((item, idx) => ({ ...item, idx }));
+    }
+
+    const withBaseline = [];
+    for (let i = 0; i < mapped.length; i += 1) {
+      const curr = mapped[i];
+      const prev = withBaseline.at(-1);
+      if (prev && prev.value === 1 && curr.value === 1 && curr.timestamp - prev.timestamp > 10000) {
+        withBaseline.push({ timestamp: prev.timestamp + 1000, value: 0 });
+        withBaseline.push({ timestamp: curr.timestamp - 1000, value: 0 });
+      }
+      withBaseline.push(curr);
+    }
+
+    if (liveSensor && Object.keys(liveSensor).length > 0 && !isSensorOffline(liveSensor)) {
+      const liveVal = liveSensor.vibrationDetected ? 1 : 0;
+      const liveTs = Math.max(
+        getSensorTimestamp(liveSensor) || Number(liveSensor.lastSeenAt) || Date.now(),
+        (withBaseline.at(-1)?.timestamp ?? 0) + 1000
+      );
+      if (withBaseline.length === 0 || withBaseline.at(-1).value !== liveVal || liveTs - withBaseline.at(-1).timestamp > 5000) {
+        withBaseline.push({ timestamp: liveTs, value: liveVal });
+      }
+    }
+
+    return withBaseline.slice(-80).map((item, idx) => ({ ...item, idx }));
+  }, [records, type, thresholds, isVibration, liveSensor]);
 
   const maxDataValue = values.reduce((max, item) => Math.max(max, item.value), 0);
   const tiltMax = Math.max(15, Number(thresholds.tiltEvacuation || 10), Math.ceil(maxDataValue * 1.2));
@@ -1403,7 +1432,7 @@ function DeviceManagement({ monitoringSensorData = [], onSelectDevice, currentUs
   </section>;
 }
 
-function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUser, hasPairedDevice = false, selectedDeviceId = "", onSelectDeviceId }) {
+function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUser, hasPairedDevice = false, selectedDeviceId = "", onSelectDeviceId, liveSensors = {} }) {
   const [selectedDevice, setSelectedDevice] = useState(null);
   const [sensorConfig, setSensorConfig] = useState(defaultSensorThresholds);
   useEffect(() => {
@@ -1428,6 +1457,8 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
         vibrationAdvisory: Number(value.vibration?.advisory ?? defaultSensorThresholds.vibrationAdvisory),
         vibrationWarning: Number(value.vibration?.warning ?? defaultSensorThresholds.vibrationWarning),
         vibrationEvacuation: Number(value.vibration?.evacuation ?? defaultSensorThresholds.vibrationEvacuation),
+        vibrationEnabled: value.vibration?.enabled !== false,
+        vibrationAlertLevel: value.vibration?.alertLevel ?? defaultSensorThresholds.vibrationAlertLevel,
         sensitivity: value.sensitivity ?? "medium",
       });
     });
@@ -1490,7 +1521,13 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
 
         <div className="grid grid-cols-1 gap-4 pt-6 sm:grid-cols-2 lg:grid-cols-4">
           {["soil", "rain", "tilt", "vibration"].map((type) => (
-            <ReferenceChart key={type} type={type} records={historyForDisplay[type]} thresholds={sensorConfig} />
+            <ReferenceChart
+              key={type}
+              type={type}
+              records={historyForDisplay[type]}
+              thresholds={sensorConfig}
+              liveSensor={liveSensors?.[type]}
+            />
           ))}
         </div>
 
@@ -1722,6 +1759,8 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
     vibrationAdvisory: 300,
     vibrationWarning: 600,
     vibrationEvacuation: 800,
+    vibrationEnabled: true,
+    vibrationAlertLevel: "CAUTION",
     sensitivity: "medium",
     soilSampleCount: 8,
     soilStabilitySeconds: 3,
@@ -1765,6 +1804,8 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
         vibrationAdvisory: Number(value.vibration?.advisory ?? defaults.vibrationAdvisory),
         vibrationWarning: Number(value.vibration?.warning ?? defaults.vibrationWarning),
         vibrationEvacuation: Number(value.vibration?.evacuation ?? defaults.vibrationEvacuation),
+        vibrationEnabled: value.vibration?.enabled !== false,
+        vibrationAlertLevel: value.vibration?.alertLevel ?? defaults.vibrationAlertLevel,
         sensitivity: value.sensitivity ?? defaults.sensitivity,
         soilSampleCount: Number(value.response?.soilSampleCount ?? defaults.soilSampleCount),
         soilStabilitySeconds: Number(value.response?.soilStabilitySeconds ?? defaults.soilStabilitySeconds),
@@ -1861,6 +1902,8 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
           advisory: clamp(settings.vibrationAdvisory, 0, 4095),
           warning: clamp(settings.vibrationWarning, 0, 4095),
           evacuation: clamp(settings.vibrationEvacuation, 0, 4095),
+          enabled: settings.vibrationEnabled !== false,
+          alertLevel: settings.vibrationAlertLevel || "CAUTION",
         },
         sensitivity: settings.sensitivity,
         response: {
@@ -1949,19 +1992,19 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
       id: "vibration",
       label: "Vibration",
       icon: Activity,
-      unit: "raw",
-      max: 4095,
-      help: "Set raw vibration intensity thresholds and confirmation wait time to filter brief bumps.",
+      unit: "state",
+      max: 1,
+      help: "SW-420 is a digital On/Off sensor (0 = Stable, 1 = Vibration detected). Configure alert behavior and confirmation delay.",
       fields: [
-        { key: "vibrationAdvisory", label: "Caution (raw)", tone: "caution" },
-        { key: "vibrationWarning", label: "Warning (raw)", tone: "warning" },
-        { key: "vibrationEvacuation", label: "Danger (raw)", tone: "danger" },
+        { key: "vibrationAdvisory", label: "Caution", tone: "caution" },
+        { key: "vibrationWarning", label: "Warning", tone: "warning" },
+        { key: "vibrationEvacuation", label: "Danger", tone: "danger" },
       ],
       sampleKey: null,
       delayKey: "vibrationStabilitySeconds",
-      liveValue: hasNumericReading(liveSensors?.vibration?.vibrationValue) ? Number(liveSensors.vibration.vibrationValue) : null,
-      liveBadge: liveSensors?.vibration?.level
-        ? `Live: ${liveSensors.vibration.level}${hasNumericReading(liveSensors?.vibration?.vibrationValue) ? ` · Raw: ${liveSensors.vibration.vibrationValue}` : ""}`
+      liveValue: null,
+      liveBadge: liveSensors?.vibration && Object.keys(liveSensors.vibration).length > 0
+        ? `Live: ${liveSensors.vibration.vibrationDetected ? "1 (ON · Detected)" : "0 (OFF · Stable)"}`
         : "No live reading",
     },
   ];
@@ -2073,63 +2116,132 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
               </span>
             </div>
 
-            <div className="mt-4">
-              <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#64748b]">Alert Thresholds</div>
-              <div className="grid gap-3 sm:grid-cols-3">
-                {currentTab.fields.map((field) => (
-                  <div key={field.key} className="rounded-xl border border-[#e5ebe7] bg-[#fafcfb] p-3">
-                    <div className="flex items-center justify-between gap-1.5">
-                      <label htmlFor={`thresh-${field.key}`} className={`text-[11px] font-extrabold ${
-                        field.tone === "danger" ? "text-[#b42318]" : field.tone === "warning" ? "text-[#b45309]" : "text-[#a16207]"
-                      }`}>
-                        {field.label}
-                      </label>
-                      {currentTab.id !== "soil" && currentTab.liveValue !== null && (
-                        <button
-                          type="button"
-                          onClick={() => updateField(field.key, currentTab.liveValue)}
-                          className="shrink-0 rounded-md bg-[#eaf7ee] px-1.5 py-0.5 text-[10px] font-bold text-[#087442] hover:bg-[#d7f0df]"
-                          title={`Set to live reading (${currentTab.liveValue})`}
-                        >
-                          Live ({currentTab.liveValue})
-                        </button>
-                      )}
+            {activeTab === "vibration" ? (
+              <div className="mt-4 space-y-3">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#64748b]">Digital On / Off Configuration (SW-420)</div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl border border-[#e5ebe7] bg-[#fafcfb] p-3">
+                    <div className="text-[11px] font-bold text-[#475569]">Vibration Detection</div>
+                    <div className="mt-2 grid grid-cols-2 gap-1.5 rounded-lg border border-[#dfe7e1] bg-white p-1">
+                      <button
+                        type="button"
+                        onClick={() => updateField("vibrationEnabled", true)}
+                        className={`rounded-md py-1.5 text-xs font-bold transition ${
+                          settings.vibrationEnabled !== false
+                            ? "bg-[#006b37] text-white shadow-sm"
+                            : "text-[#64748b] hover:bg-slate-50"
+                        }`}
+                      >
+                        On (Enabled)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateField("vibrationEnabled", false)}
+                        className={`rounded-md py-1.5 text-xs font-bold transition ${
+                          settings.vibrationEnabled === false
+                            ? "bg-[#dc2626] text-white shadow-sm"
+                            : "text-[#64748b] hover:bg-slate-50"
+                        }`}
+                      >
+                        Off (Muted)
+                      </button>
                     </div>
-                    <input
-                      id={`thresh-${field.key}`}
-                      aria-label={field.label}
-                      type="number"
-                      min="0"
-                      max={currentTab.max}
-                      value={settings[field.key]}
-                      onChange={(event) => updateField(field.key, event.target.value)}
-                      className="mt-1.5 w-full rounded-lg border border-[#dfe7e1] bg-white px-2.5 py-2 text-sm font-bold text-[#1f2937] outline-none focus:border-[#006b37]"
-                    />
                   </div>
-                ))}
-              </div>
 
-              <div className="mt-3 grid grid-cols-4 gap-1.5 rounded-xl bg-[#f8faf9] p-2 text-center text-[10px] font-bold">
-                <div className="rounded-lg bg-[#eaf7ee] px-2 py-1.5 text-[#15803d]">
-                  Normal<br />&lt; {vCaution} {currentTab.unit}
+                  <div className="rounded-xl border border-[#e5ebe7] bg-[#fafcfb] p-3">
+                    <label htmlFor="vibration-alert-level" className="block text-[11px] font-bold text-[#475569]">
+                      Alert Level When Triggered (1)
+                    </label>
+                    <select
+                      id="vibration-alert-level"
+                      disabled={settings.vibrationEnabled === false}
+                      value={settings.vibrationAlertLevel || "CAUTION"}
+                      onChange={(event) => updateField("vibrationAlertLevel", event.target.value)}
+                      className="mt-2 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2 text-xs font-bold text-[#1f2937] outline-none focus:border-[#006b37] disabled:opacity-50"
+                    >
+                      <option value="CAUTION">Caution</option>
+                      <option value="WARNING">Warning</option>
+                      <option value="DANGER">Danger</option>
+                    </select>
+                  </div>
                 </div>
-                <div className="rounded-lg bg-[#fff8e6] px-2 py-1.5 text-[#a16207]">
-                  Caution<br />{vCaution}–{Math.max(vCaution, vWarning - 1)} {currentTab.unit}
-                </div>
-                <div className="rounded-lg bg-[#fff7ed] px-2 py-1.5 text-[#c2410c]">
-                  Warning<br />{vWarning}–{Math.max(vWarning, vDanger - 1)} {currentTab.unit}
-                </div>
-                <div className="rounded-lg bg-[#fee2e2] px-2 py-1.5 text-[#b91c1c]">
-                  Danger<br />≥ {vDanger} {currentTab.unit}
+
+                <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#f8faf9] p-2 text-center text-[11px] font-bold">
+                  <div className="rounded-lg bg-[#eaf7ee] px-3 py-2 text-[#15803d]">
+                    0 (OFF · No vibration)<br />Normal / Stable
+                  </div>
+                  <div className={`rounded-lg px-3 py-2 ${
+                    settings.vibrationEnabled === false
+                      ? "bg-[#f1f5f9] text-[#64748b]"
+                      : settings.vibrationAlertLevel === "DANGER"
+                        ? "bg-[#fee2e2] text-[#b91c1c]"
+                        : settings.vibrationAlertLevel === "WARNING"
+                          ? "bg-[#fff7ed] text-[#c2410c]"
+                          : "bg-[#fff8e6] text-[#a16207]"
+                  }`}>
+                    1 (ON · Vibration detected)<br />{settings.vibrationEnabled === false ? "Ignored (Off)" : (settings.vibrationAlertLevel || "CAUTION")}
+                  </div>
                 </div>
               </div>
+            ) : (
+              <div className="mt-4">
+                <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#64748b]">Alert Thresholds</div>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {currentTab.fields.map((field) => (
+                    <div key={field.key} className="rounded-xl border border-[#e5ebe7] bg-[#fafcfb] p-3">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <label htmlFor={`thresh-${field.key}`} className={`text-[11px] font-extrabold ${
+                          field.tone === "danger" ? "text-[#b42318]" : field.tone === "warning" ? "text-[#b45309]" : "text-[#a16207]"
+                        }`}>
+                          {field.label}
+                        </label>
+                        {currentTab.id !== "soil" && currentTab.liveValue !== null && (
+                          <button
+                            type="button"
+                            onClick={() => updateField(field.key, currentTab.liveValue)}
+                            className="shrink-0 rounded-md bg-[#eaf7ee] px-1.5 py-0.5 text-[10px] font-bold text-[#087442] hover:bg-[#d7f0df]"
+                            title={`Set to live reading (${currentTab.liveValue})`}
+                          >
+                            Live ({currentTab.liveValue})
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        id={`thresh-${field.key}`}
+                        aria-label={field.label}
+                        type="number"
+                        min="0"
+                        max={currentTab.max}
+                        value={settings[field.key]}
+                        onChange={(event) => updateField(field.key, event.target.value)}
+                        className="mt-1.5 w-full rounded-lg border border-[#dfe7e1] bg-white px-2.5 py-2 text-sm font-bold text-[#1f2937] outline-none focus:border-[#006b37]"
+                      />
+                    </div>
+                  ))}
+                </div>
 
-              {thresholdErrors[currentTab.id] && (
-                <p className="mt-2 rounded-lg border border-[#fecaca] bg-[#fef2f2] px-3 py-2 text-[11px] font-semibold text-[#b91c1c]">
-                  {thresholdErrors[currentTab.id]}
-                </p>
-              )}
-            </div>
+                <div className="mt-3 grid grid-cols-4 gap-1.5 rounded-xl bg-[#f8faf9] p-2 text-center text-[10px] font-bold">
+                  <div className="rounded-lg bg-[#eaf7ee] px-2 py-1.5 text-[#15803d]">
+                    Normal<br />&lt; {vCaution} {currentTab.unit}
+                  </div>
+                  <div className="rounded-lg bg-[#fff8e6] px-2 py-1.5 text-[#a16207]">
+                    Caution<br />{vCaution}–{Math.max(vCaution, vWarning - 1)} {currentTab.unit}
+                  </div>
+                  <div className="rounded-lg bg-[#fff7ed] px-2 py-1.5 text-[#c2410c]">
+                    Warning<br />{vWarning}–{Math.max(vWarning, vDanger - 1)} {currentTab.unit}
+                  </div>
+                  <div className="rounded-lg bg-[#fee2e2] px-2 py-1.5 text-[#b91c1c]">
+                    Danger<br />≥ {vDanger} {currentTab.unit}
+                  </div>
+                </div>
+
+                {thresholdErrors[currentTab.id] && (
+                  <p className="mt-2 rounded-lg border border-[#fecaca] bg-[#fef2f2] px-3 py-2 text-[11px] font-semibold text-[#b91c1c]">
+                    {thresholdErrors[currentTab.id]}
+                  </p>
+                )}
+              </div>
+            )}
 
             {(activeTab === "soil" || activeTab === "rain") && (() => {
               const isSoil = activeTab === "soil";
@@ -5250,6 +5362,8 @@ export default function Home() {
         rainWetRaw: hasNumericReading(value.rain?.wetRaw) ? Number(value.rain.wetRaw) : defaultSensorThresholds.rainWetRaw,
         tiltAdvisory: Number(value.tilt?.advisory ?? defaultSensorThresholds.tiltAdvisory), tiltWarning: Number(value.tilt?.warning ?? defaultSensorThresholds.tiltWarning), tiltEvacuation: Number(value.tilt?.evacuation ?? defaultSensorThresholds.tiltEvacuation),
         vibrationAdvisory: Number(value.vibration?.advisory ?? defaultSensorThresholds.vibrationAdvisory), vibrationWarning: Number(value.vibration?.warning ?? defaultSensorThresholds.vibrationWarning), vibrationEvacuation: Number(value.vibration?.evacuation ?? defaultSensorThresholds.vibrationEvacuation),
+        vibrationEnabled: value.vibration?.enabled !== false,
+        vibrationAlertLevel: value.vibration?.alertLevel ?? defaultSensorThresholds.vibrationAlertLevel,
       });
     });
   }, [selectedDeviceId]);
@@ -5452,15 +5566,16 @@ export default function Home() {
           };
         }
       }
-      if (Object.keys(nextSensors.vibration).length > 0 && nextSensors.vibration.vibrationDetected) {
-        const ts = nextSensors.vibration.updatedAt || Date.now();
-        const sig = `${selectedDeviceId}|${Boolean(nextSensors.vibration.vibrationDetected)}|${ts}`;
+      if (Object.keys(nextSensors.vibration).length > 0) {
+        const detected = Boolean(nextSensors.vibration.vibrationDetected);
+        const ts = nextSensors.vibration.updatedAt || nextSensors.vibration.lastSeenAt || Date.now();
+        const sig = `${selectedDeviceId}|${detected}|${ts}`;
         if (lastLiveHistorySignatureRef.current.vibration !== sig) {
           lastLiveHistorySignatureRef.current.vibration = sig;
           liveEntriesToAppend.vibration = {
             deviceId: selectedDeviceId,
             timestamp: ts,
-            vibrationDetected: true,
+            vibrationDetected: detected,
           };
         }
       }
@@ -5478,7 +5593,7 @@ export default function Home() {
       const calibratedRainPercent = getCalibratedRainPercent(nextSensors.rain, sensorThresholds);
       const rainTriggered = Object.keys(nextSensors.rain).length > 0 && ((calibratedRainPercent !== null && calibratedRainPercent >= sensorThresholds.rainAdvisory) || String(nextSensors.rain.level).toLowerCase() !== "dry");
       const tiltTriggered = Boolean(nextSensors.tilt.tiltDetected);
-      const vibrationTriggered = Boolean(nextSensors.vibration.vibrationDetected);
+      const vibrationTriggered = sensorThresholds.vibrationEnabled !== false && Boolean(nextSensors.vibration.vibrationDetected);
       const alertCount = (soilTriggered ? 1 : 0) + (rainTriggered ? 1 : 0) + (tiltTriggered ? 1 : 0) + (vibrationTriggered ? 1 : 0);
       setLiveNotificationCount(alertCount);
 
@@ -5847,6 +5962,7 @@ export default function Home() {
                     hasPairedDevice={hasPairedDevice}
                     selectedDeviceId={selectedDeviceId}
                     onSelectDeviceId={setSelectedDeviceId}
+                    liveSensors={displayedLiveSensors}
                   />
                 )}
                 {page === "alerts" && (
