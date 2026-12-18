@@ -4325,8 +4325,242 @@ function DataPage({ kind }) {
 
 function ProfilePage() { return <div className="max-w-2xl rounded-xl border border-[#e4e8e5] bg-white p-6"><div className="flex items-center gap-4 border-b border-[#edf0ed] pb-5"><div className="grid h-16 w-16 place-items-center rounded-full bg-[#e0f1e7] text-[#087442]"><UserRound size={28} /></div><div><h2 className="text-lg font-extrabold text-[#27352f]">BDRRMC Admin</h2><p className="text-xs text-[#7e8983]">Administrator · Barangay Malinao, Ormoc City</p></div></div><div className="mt-6 grid gap-4 sm:grid-cols-2"><label className="text-xs font-bold text-[#65746c]">Full name<input className="mt-2 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm font-normal outline-none focus:border-[#087442]" value="BDRRMC Admin" readOnly /></label><label className="text-xs font-bold text-[#65746c]">Email address<input className="mt-2 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm font-normal outline-none focus:border-[#087442]" value="admin@slopesense.demo" readOnly /></label></div><button className="mt-6 rounded-lg bg-[#087442] px-4 py-2.5 text-xs font-bold text-white">Save changes</button></div>; }
 
+const psgcLocationCache = {
+  citiesPromise: null,
+  cities: null,
+  barangaysByCityCode: new Map(),
+};
+
+const normalizeLocationQuery = (value = "") =>
+  String(value)
+    .toLowerCase()
+    .replace(/\b(city of|municipality of|barangay|brgy\.?)\b/g, " ")
+    .replace(/\bcity\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+async function fetchPsgcCitiesAndMunicipalities() {
+  if (psgcLocationCache.cities) return psgcLocationCache.cities;
+  if (!psgcLocationCache.citiesPromise) {
+    psgcLocationCache.citiesPromise = (async () => {
+      const [citiesResponse, provincesResponse] = await Promise.all([
+        fetch("https://psgc.gitlab.io/api/cities-municipalities/"),
+        fetch("https://psgc.gitlab.io/api/provinces/").catch(() => null),
+      ]);
+      if (!citiesResponse.ok) throw new Error("Unable to load Philippine cities and municipalities.");
+      const rawCities = await citiesResponse.json();
+      const rawProvinces = provincesResponse?.ok ? await provincesResponse.json() : [];
+      const provinceMap = new Map(
+        (Array.isArray(rawProvinces) ? rawProvinces : []).map((province) => [province.code, province.name])
+      );
+      const formatted = (Array.isArray(rawCities) ? rawCities : [])
+        .map((item) => {
+          const provinceName = item.provinceCode ? provinceMap.get(item.provinceCode) || "" : "";
+          const typeLabel = item.isCity || /city/i.test(String(item.name || "")) ? "City" : "Municipality";
+          return {
+            code: item.code,
+            name: item.name,
+            sublabel: provinceName || typeLabel,
+            normalized: normalizeLocationQuery(item.name),
+          };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name));
+      psgcLocationCache.cities = formatted;
+      return formatted;
+    })().catch((error) => {
+      psgcLocationCache.citiesPromise = null;
+      throw error;
+    });
+  }
+  return psgcLocationCache.citiesPromise;
+}
+
+async function fetchPsgcBarangays(cityCode) {
+  if (!cityCode) return [];
+  if (psgcLocationCache.barangaysByCityCode.has(cityCode)) {
+    return psgcLocationCache.barangaysByCityCode.get(cityCode);
+  }
+  const response = await fetch(`https://psgc.gitlab.io/api/cities-municipalities/${encodeURIComponent(cityCode)}/barangays/`);
+  if (!response.ok) throw new Error("Unable to load barangays for the selected city/municipality.");
+  const rawBarangays = await response.json();
+  const formatted = (Array.isArray(rawBarangays) ? rawBarangays : [])
+    .map((item) => ({
+      code: item.code,
+      name: item.name,
+      sublabel: "Barangay",
+      normalized: normalizeLocationQuery(item.name),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  psgcLocationCache.barangaysByCityCode.set(cityCode, formatted);
+  return formatted;
+}
+
+function SearchableLocationInput({
+  label,
+  value,
+  onChange,
+  onSelect,
+  options = [],
+  loading = false,
+  placeholder = "Search location...",
+  emptyMessage = "No matching locations found.",
+  helperText = "",
+}) {
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    const handleOutsideClick = (event) => {
+      if (containerRef.current && !containerRef.current.contains(event.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
+
+  const filteredOptions = useMemo(() => {
+    const rawQuery = String(value || "").trim().toLowerCase();
+    const normalizedQuery = normalizeLocationQuery(value);
+    if (!rawQuery) return options.slice(0, 60);
+    const startsWith = [];
+    const contains = [];
+    for (const option of options) {
+      const nameLower = option.name.toLowerCase();
+      const subLower = (option.sublabel || "").toLowerCase();
+      if (nameLower.startsWith(rawQuery) || (normalizedQuery && option.normalized.startsWith(normalizedQuery))) {
+        startsWith.push(option);
+      } else if (
+        nameLower.includes(rawQuery) ||
+        subLower.includes(rawQuery) ||
+        (normalizedQuery && option.normalized.includes(normalizedQuery))
+      ) {
+        contains.push(option);
+      }
+    }
+    return [...startsWith, ...contains].slice(0, 60);
+  }, [options, value]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [value, open]);
+
+  const handleKeyDown = (event) => {
+    if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      setOpen(true);
+      return;
+    }
+    if (!open) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActiveIndex((index) => Math.min(filteredOptions.length - 1, index + 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveIndex((index) => Math.max(0, index - 1));
+    } else if (event.key === "Enter" && filteredOptions[activeIndex]) {
+      event.preventDefault();
+      onSelect(filteredOptions[activeIndex]);
+      setOpen(false);
+    } else if (event.key === "Escape") {
+      setOpen(false);
+    }
+  };
+
+  return (
+    <div ref={containerRef} className="relative text-xs font-bold text-[#65746c]">
+      <label className="block">
+        {label}
+        <div className="mt-2 flex items-center gap-2 rounded-lg border border-[#dce4df] bg-white px-3 py-2 focus-within:border-[#087442] focus-within:ring-2 focus-within:ring-[#087442]/10">
+          <Search size={15} className="shrink-0 text-[#64748b]" />
+          <input
+            type="text"
+            role="combobox"
+            aria-expanded={open}
+            aria-autocomplete="list"
+            value={value}
+            placeholder={placeholder}
+            onFocus={() => setOpen(true)}
+            onChange={(event) => {
+              onChange(event.target.value);
+              setOpen(true);
+            }}
+            onKeyDown={handleKeyDown}
+            className="min-w-0 flex-1 bg-transparent py-0.5 text-sm font-normal text-[#1e293b] outline-none placeholder:text-[#94a3b8]"
+          />
+          {value && (
+            <button
+              type="button"
+              aria-label={`Clear ${label}`}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                onChange("");
+                setOpen(true);
+              }}
+              className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-[#64748b] hover:bg-slate-100"
+            >
+              <X size={14} />
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label={`Toggle ${label} list`}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => setOpen((current) => !current)}
+            className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-[#64748b] hover:bg-slate-100"
+          >
+            <ChevronDown size={15} className={`transition-transform ${open ? "rotate-180" : ""}`} />
+          </button>
+        </div>
+      </label>
+
+      {helperText && <p className="mt-1 text-[11px] font-medium text-[#64748b]">{helperText}</p>}
+
+      {open && (
+        <div
+          role="listbox"
+          className="absolute left-0 right-0 top-[calc(100%+4px)] z-30 max-h-60 overflow-y-auto rounded-xl border border-[#dfe7e1] bg-white p-1.5 shadow-[0_14px_30px_rgba(15,23,42,0.12)]"
+        >
+          {loading ? (
+            <div className="px-3 py-3 text-xs font-medium text-[#64748b]">Loading locations…</div>
+          ) : filteredOptions.length === 0 ? (
+            <div className="px-3 py-3 text-xs font-medium text-[#64748b]">{emptyMessage}</div>
+          ) : (
+            filteredOptions.map((option, index) => (
+              <button
+                key={option.code || option.name}
+                type="button"
+                role="option"
+                aria-selected={index === activeIndex}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  onSelect(option);
+                  setOpen(false);
+                }}
+                className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs transition ${
+                  index === activeIndex ? "bg-[#edf6f0] text-[#087442]" : "text-[#1e293b] hover:bg-[#f8faf9]"
+                }`}
+              >
+                <span className="truncate font-semibold">{option.name}</span>
+                {option.sublabel && <span className="shrink-0 text-[11px] font-medium text-[#64748b]">{option.sublabel}</span>}
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences, currentUser }) {
   const [isEditing, setIsEditing] = useState(false);
+  const [draft, setDraft] = useState(profile);
+  const [cityOptions, setCityOptions] = useState([]);
+  const [loadingCities, setLoadingCities] = useState(false);
+  const [selectedCityCode, setSelectedCityCode] = useState("");
+  const [barangayOptions, setBarangayOptions] = useState([]);
+  const [loadingBarangays, setLoadingBarangays] = useState(false);
+  const [locationError, setLocationError] = useState("");
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingPreferences, setSavingPreferences] = useState(false);
@@ -4342,17 +4576,102 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
     profile.updatedAt && [formatAccountDate(profile.updatedAt), "Updated Profile", "Profile information updated"],
   ].filter(Boolean);
 
-  const handleProfileFieldChange = (field) => (event) => {
-    setProfile((previous) => ({ ...previous, [field]: event.target.value }));
+  useEffect(() => {
+    if (!isEditing) return undefined;
+    let active = true;
+    setLoadingCities(true);
+    setLocationError("");
+    fetchPsgcCitiesAndMunicipalities()
+      .then((list) => {
+        if (!active) return;
+        setCityOptions(list);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLocationError("Location directory unavailable right now — you can still type your city and barangay manually.");
+      })
+      .finally(() => {
+        if (active) setLoadingCities(false);
+      });
+    return () => { active = false; };
+  }, [isEditing]);
+
+  useEffect(() => {
+    if (!isEditing || cityOptions.length === 0) return;
+    if (selectedCityCode && cityOptions.some((city) => city.code === selectedCityCode)) return;
+    const normalizedCity = normalizeLocationQuery(draft.city);
+    if (!normalizedCity) return;
+    const match =
+      cityOptions.find((city) => city.name.toLowerCase() === String(draft.city || "").trim().toLowerCase()) ||
+      cityOptions.find((city) => city.normalized === normalizedCity);
+    if (match) setSelectedCityCode(match.code);
+  }, [isEditing, cityOptions, draft.city, selectedCityCode]);
+
+  useEffect(() => {
+    if (!isEditing || !selectedCityCode) {
+      setBarangayOptions([]);
+      return undefined;
+    }
+    let active = true;
+    setLoadingBarangays(true);
+    fetchPsgcBarangays(selectedCityCode)
+      .then((list) => {
+        if (!active) return;
+        setBarangayOptions(list);
+      })
+      .catch(() => {
+        if (!active) return;
+        setBarangayOptions([]);
+      })
+      .finally(() => {
+        if (active) setLoadingBarangays(false);
+      });
+    return () => { active = false; };
+  }, [isEditing, selectedCityCode]);
+
+  const handleToggleEdit = () => {
+    if (isEditing) {
+      setIsEditing(false);
+      setDraft(profile);
+      setSelectedCityCode("");
+      return;
+    }
+    setDraft(profile);
+    setSelectedCityCode("");
+    setIsEditing(true);
   };
 
-  const handleSaveProfile = async () => {
+  const handleDraftFieldChange = (field) => (event) => {
+    setDraft((previous) => ({ ...previous, [field]: event.target.value }));
+  };
+
+  const handleCityInputChange = (nextCity) => {
+    setDraft((previous) => ({ ...previous, city: nextCity }));
+    const normalized = normalizeLocationQuery(nextCity);
+    const match = normalized ? cityOptions.find((city) => city.normalized === normalized) : null;
+    setSelectedCityCode(match ? match.code : "");
+  };
+
+  const handleCitySelect = (option) => {
+    const cityChanged = normalizeLocationQuery(option.name) !== normalizeLocationQuery(draft.city);
+    setSelectedCityCode(option.code);
+    setDraft((previous) => ({
+      ...previous,
+      city: option.name,
+      barangay: cityChanged ? "" : previous.barangay,
+    }));
+  };
+
+  const handleSaveProfile = async (event) => {
+    event?.preventDefault?.();
     setSavingProfile(true);
     try {
-      const displayName = profile.fullName?.trim() || "BDRRMC Admin";
-      const office = profile.office?.trim() || "";
-      const barangay = profile.barangay?.trim() || "";
-      const city = profile.city?.trim() || "";
+      const displayName = draft.fullName?.trim() || "BDRRMC Admin";
+      const phone = draft.phone?.trim() || "";
+      const office = draft.office?.trim() || "";
+      const barangay = draft.barangay?.trim() || "";
+      const city = draft.city?.trim() || "";
+      const updatedAt = new Date().toISOString();
       const user = currentUser || firebaseAuth?.currentUser;
 
       if (!user?.uid || !firebaseDatabase) {
@@ -4361,19 +4680,29 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
 
       await update(dbRef(firebaseDatabase, `users/${user.uid}`), {
         displayName,
-        phone: profile.phone?.trim() || "",
+        phone,
         office,
         barangay,
         city,
-        updatedAt: new Date().toISOString(),
+        updatedAt,
       });
       await updateProfile(user, { displayName });
 
-      setProfile((previous) => ({ ...previous, fullName: displayName, office, barangay, city }));
+      const nextProfile = {
+        ...profile,
+        fullName: displayName,
+        phone,
+        office,
+        barangay,
+        city,
+        updatedAt,
+      };
+      setProfile(nextProfile);
+      setDraft(nextProfile);
       setSavingProfile(false);
       setIsEditing(false);
       toast.success("Profile updated", {
-        description: "Your account details have been saved.",
+        description: "Your account details have been permanently saved.",
       });
     } catch (error) {
       setSavingProfile(false);
@@ -4387,14 +4716,26 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
     setPreferences((previous) => ({ ...previous, [key]: !previous[key] }));
   };
 
-  const handleSavePreferences = () => {
+  const handleSavePreferences = async () => {
     setSavingPreferences(true);
-    setTimeout(() => {
-      setSavingPreferences(false);
+    try {
+      const user = currentUser || firebaseAuth?.currentUser;
+      if (user?.uid && firebaseDatabase) {
+        await update(dbRef(firebaseDatabase, `users/${user.uid}`), {
+          notificationPreferences: preferences,
+        });
+      }
+      localStorage.setItem("slopesense-notifications", JSON.stringify(preferences));
       toast.success("Notification preferences saved", {
-        description: "Your alert preferences were updated.",
+        description: "Your alert preferences were permanently updated.",
       });
-    }, 200);
+    } catch (error) {
+      toast.error("Unable to save preferences", {
+        description: error?.message || "Please try again.",
+      });
+    } finally {
+      setSavingPreferences(false);
+    }
   };
 
   const handleChangePassword = async (event) => {
@@ -4469,7 +4810,7 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
         <div className="relative pt-1">
           <button
             type="button"
-            onClick={() => setIsEditing((current) => !current)}
+            onClick={handleToggleEdit}
             className="absolute right-0 top-0 rounded-lg border border-[#dfe7e1] bg-white px-3.5 py-2 text-xs font-bold text-[#334155] shadow-sm hover:bg-slate-50 transition"
           >
             {isEditing ? "Cancel" : "Edit Profile"}
@@ -4494,79 +4835,105 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
       </section>
 
       {isEditing && (
-        <section className="rounded-xl border border-[#dfe7e1] bg-white p-6 shadow-[0_4px_14px_rgba(20,61,42,0.03)]">
+        <form
+          onSubmit={handleSaveProfile}
+          className="rounded-xl border border-[#dfe7e1] bg-white p-6 shadow-[0_4px_14px_rgba(20,61,42,0.03)]"
+        >
           <div className="mb-4 border-b border-[#edf0ed] pb-3.5">
             <h3 className="text-base font-extrabold text-[#15803d]">Edit Profile</h3>
           </div>
+          {locationError && (
+            <p className="mb-4 rounded-lg border border-[#fed7aa] bg-[#fff7ed] px-3 py-2 text-xs font-medium text-[#9a3412]">
+              {locationError}
+            </p>
+          )}
           <div className="grid gap-4 md:grid-cols-2">
             <label className="text-xs font-bold text-[#65746c]">
               Full name
               <input
                 className="mt-2 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm font-normal text-[#1e293b] outline-none focus:border-[#087442]"
-                value={profile.fullName}
-                onChange={handleProfileFieldChange("fullName")}
+                value={draft.fullName}
+                onChange={handleDraftFieldChange("fullName")}
               />
             </label>
             <label className="text-xs font-bold text-[#65746c]">
               Email address
               <input
-                className="mt-2 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm font-normal text-[#1e293b] outline-none focus:border-[#087442]"
-                value={profile.email}
-                onChange={handleProfileFieldChange("email")}
+                readOnly
+                disabled
+                className="mt-2 w-full cursor-not-allowed rounded-lg border border-[#dce4df] bg-[#f8faf9] px-3 py-2.5 text-sm font-normal text-[#64748b] outline-none"
+                value={draft.email}
               />
             </label>
             <label className="text-xs font-bold text-[#65746c]">
               Phone number
               <input
                 className="mt-2 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm font-normal text-[#1e293b] outline-none focus:border-[#087442]"
-                value={profile.phone}
-                onChange={handleProfileFieldChange("phone")}
+                value={draft.phone}
+                onChange={handleDraftFieldChange("phone")}
               />
             </label>
             <label className="text-xs font-bold text-[#65746c]">
               Role
               <input
-                className="mt-2 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm font-normal text-[#1e293b] outline-none focus:border-[#087442]"
-                value={profile.role}
-                onChange={handleProfileFieldChange("role")}
+                readOnly
+                disabled
+                className="mt-2 w-full cursor-not-allowed rounded-lg border border-[#dce4df] bg-[#f8faf9] px-3 py-2.5 text-sm font-normal text-[#64748b] outline-none"
+                value={draft.role}
               />
             </label>
             <label className="text-xs font-bold text-[#65746c]">
               Office / Position
               <input
                 className="mt-2 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm font-normal text-[#1e293b] outline-none focus:border-[#087442]"
-                value={profile.office}
-                onChange={handleProfileFieldChange("office")}
+                value={draft.office}
+                onChange={handleDraftFieldChange("office")}
               />
             </label>
-            <label className="text-xs font-bold text-[#65746c]">
-              Barangay
-              <input
-                className="mt-2 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm font-normal text-[#1e293b] outline-none focus:border-[#087442]"
-                value={profile.barangay}
-                onChange={handleProfileFieldChange("barangay")}
-              />
-            </label>
-            <label className="text-xs font-bold text-[#65746c]">
-              Municipality / City
-              <input
-                className="mt-2 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm font-normal text-[#1e293b] outline-none focus:border-[#087442]"
-                value={profile.city}
-                onChange={handleProfileFieldChange("city")}
-              />
-            </label>
+            <SearchableLocationInput
+              label="Municipality / City"
+              value={draft.city}
+              onChange={handleCityInputChange}
+              onSelect={handleCitySelect}
+              options={cityOptions}
+              loading={loadingCities}
+              placeholder="Search municipality or city..."
+              emptyMessage="No matching municipality or city found."
+            />
+            <SearchableLocationInput
+              label="Barangay"
+              value={draft.barangay}
+              onChange={(nextBarangay) => setDraft((previous) => ({ ...previous, barangay: nextBarangay }))}
+              onSelect={(option) => setDraft((previous) => ({ ...previous, barangay: option.name }))}
+              options={barangayOptions}
+              loading={loadingBarangays}
+              placeholder={selectedCityCode ? "Search barangay..." : "Select a municipality/city first or type..."}
+              emptyMessage={
+                selectedCityCode
+                  ? "No matching barangay found — you can keep your typed text."
+                  : "Select a Municipality / City from the list to browse its barangays."
+              }
+              helperText={selectedCityCode ? "" : "Pick a Municipality / City above to load its barangays."}
+            />
           </div>
-          <div className="mt-6 flex justify-end">
+          <div className="mt-6 flex justify-end gap-2">
             <button
               type="button"
-              onClick={handleSaveProfile}
+              onClick={handleToggleEdit}
+              disabled={savingProfile}
+              className="rounded-lg border border-[#dfe7e1] bg-white px-4 py-2.5 text-xs font-bold text-[#334155] hover:bg-slate-50 transition disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
               disabled={savingProfile}
               className="rounded-lg bg-[#087442] px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[#065e35] transition disabled:cursor-not-allowed disabled:opacity-70"
             >
               {savingProfile ? "Saving..." : "Save changes"}
             </button>
           </div>
-        </section>
+        </form>
       )}
 
       <div className="grid gap-6 xl:grid-cols-[1.1fr_1fr]">
@@ -5183,7 +5550,7 @@ export default function Home() {
     role: "Administrator",
     office: "BDRRMC Administrator",
     barangay: "",
-    city: "Ormoc City",
+    city: "",
     memberSince: "",
     lastLogin: "",
     updatedAt: "",
@@ -5254,13 +5621,17 @@ export default function Home() {
         fullName: account.displayName?.trim() || authUser.displayName?.trim() || "BDRRMC Admin",
         email: authUser.email || account.email || "",
         phone: account.phone || "",
+        role: account.role || previous.role,
         office: account.office ?? previous.office,
         barangay: account.barangay ?? "",
-        city: account.city ?? previous.city,
+        city: account.city ?? "",
         memberSince: account.createdAt || authUser.metadata?.creationTime || "",
         lastLogin: authUser.metadata?.lastSignInTime || "",
         updatedAt: account.updatedAt || "",
       }));
+      if (account.notificationPreferences && typeof account.notificationPreferences === "object") {
+        setPreferences((previous) => ({ ...previous, ...account.notificationPreferences }));
+      }
     }, (error) => {
       console.error("Unable to read Firebase profile data:", error);
       setProfile((previous) => ({
