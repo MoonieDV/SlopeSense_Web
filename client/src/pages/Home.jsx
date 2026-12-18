@@ -63,6 +63,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { get, onValue, push, ref as dbRef, remove, set, update } from "firebase/database";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { SectionPulseIcon } from "@/components/DashboardIcons";
 import DotField from "@/components/DotField";
 import { firebaseAuth, firebaseDatabase } from "@/lib/firebase";
@@ -851,8 +852,21 @@ const historyTypeAliases = {
   vibration: ["vibration", "vibrationSensor"],
 };
 
-const getHistoryTimestamp = (record = {}) => {
-  for (const raw of [record.timestamp, record.createdAt, record.recordedAt, record.updatedAt, record.receivedAt, record.time]) {
+const PUSH_CHARS = "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
+
+const decodeFirebasePushIdTimestamp = (key = "") => {
+  if (typeof key !== "string" || key.length < 8 || key[0] !== "-") return 0;
+  let timestamp = 0;
+  for (let i = 0; i < 8; i += 1) {
+    const idx = PUSH_CHARS.indexOf(key[i]);
+    if (idx === -1) return 0;
+    timestamp = timestamp * 64 + idx;
+  }
+  return timestamp >= Date.UTC(2020, 0, 1) && timestamp <= Date.now() + 7 * 24 * 60 * 60 * 1000 ? timestamp : 0;
+};
+
+const getHistoryTimestamp = (record = {}, recordKey = "") => {
+  for (const raw of [record.timestamp, record.createdAt, record.recordedAt, record.updatedAt, record.receivedAt, record.time, record.ts]) {
     if (raw === undefined || raw === null || raw === "") continue;
     const numeric = Number(raw);
     if (Number.isFinite(numeric) && numeric > 0) {
@@ -863,7 +877,7 @@ const getHistoryTimestamp = (record = {}) => {
     const parsed = Date.parse(String(raw));
     if (Number.isFinite(parsed) && parsed >= Date.UTC(2020, 0, 1)) return parsed;
   }
-  return 0;
+  return decodeFirebasePushIdTimestamp(recordKey || record._pushKey || "");
 };
 
 const getReportTimestamp = (item = {}) => {
@@ -878,54 +892,108 @@ const getReportTimestamp = (item = {}) => {
 };
 
 const getHistoryValue = (type, record = {}) => {
-  if (type === "soil") return Number(record.moisturePercent ?? record.value ?? 0);
-  if (type === "rain") return Number(record.rawValue ?? record.value ?? 0);
+  if (type === "soil") return Number(record.moisturePercent ?? record.soilMoisturePercent ?? record.value ?? 0);
+  if (type === "rain") return Number(record.rawValue ?? record.rainRawValue ?? record.value ?? 0);
   if (type === "tilt") return getDetectionState(record, ["tiltDetected", "detected", "value", "level", "status"]) ? 1 : 0;
   return getDetectionState(record, ["vibrationDetected", "detected", "value", "level", "status"]) ? 1 : 0;
 };
 
-const normalizeSensorHistory = (value = {}) => {
-  const groupedByDevice = Object.entries(value).filter(([key, item]) =>
-    /^SLOPE-[A-Z0-9-]+$/i.test(key) && item && typeof item === "object"
-  );
-  const sourceByType = {};
-  const addRecords = (type, source, deviceId) => {
-    const recordsSource = source?.history ?? source?.readings ?? source ?? {};
-    const records = Array.isArray(recordsSource) ? recordsSource : Object.values(recordsSource);
-    sourceByType[type] = [
-      ...(sourceByType[type] ?? []),
-      ...records
-        .filter((record) => record && typeof record === "object" && getHistoryTimestamp(record) > 0)
-        .map((record) => ({ ...record, deviceId: record.deviceId || deviceId }))
-    ];
-  };
-  if (groupedByDevice.length > 0) {
-    for (const [deviceId, deviceHistory] of groupedByDevice) {
-      for (const [type, aliases] of Object.entries(historyTypeAliases)) {
-        for (const alias of aliases) if (deviceHistory?.[alias]) addRecords(type, deviceHistory[alias], deviceId);
-      }
-    }
-  } else {
-    for (const [type, aliases] of Object.entries(historyTypeAliases)) {
-      const source = aliases.map((alias) => value?.[alias]).find(Boolean) ?? {};
-      addRecords(type, source, "");
-    }
-  }
-  return Object.fromEntries(Object.keys(historyTypeAliases).map((type) => [
-    type,
-    (sourceByType[type] ?? []).sort((a, b) => getHistoryTimestamp(a) - getHistoryTimestamp(b))
-  ]));
+const inferSensorTypeFromRecord = (record = {}) => {
+  const rawType = String(record.sensorType ?? record.type ?? "").toLowerCase();
+  if (rawType.includes("soil")) return "soil";
+  if (rawType.includes("rain")) return "rain";
+  if (rawType.includes("tilt")) return "tilt";
+  if (rawType.includes("vib")) return "vibration";
+  if (record.moisturePercent !== undefined || record.soilMoisturePercent !== undefined) return "soil";
+  if (record.rainRawValue !== undefined || record.rawValue !== undefined) return "rain";
+  if (record.tiltDetected !== undefined || record.tiltChange !== undefined) return "tilt";
+  if (record.vibrationDetected !== undefined) return "vibration";
+  return null;
 };
 
-const filterHistoryForDevice = (history = {}, selectedDeviceId = "") =>
-  Object.fromEntries(
+const aliasToSensorType = Object.fromEntries(
+  Object.entries(historyTypeAliases).flatMap(([type, aliases]) =>
+    aliases.map((alias) => [alias.toLowerCase(), type])
+  )
+);
+
+const normalizeSensorHistory = (value = {}) => {
+  const sourceByType = { soil: [], rain: [], tilt: [], vibration: [] };
+
+  const addEntry = (type, record, pushKey, fallbackDeviceId) => {
+    if (!type || !record || typeof record !== "object") return;
+    const timestamp = getHistoryTimestamp(record, pushKey);
+    if (timestamp <= 0) return;
+    sourceByType[type].push({
+      ...record,
+      timestamp,
+      deviceId: record.deviceId || fallbackDeviceId || "",
+    });
+  };
+
+  const addRecordsFromBucket = (type, source, fallbackDeviceId) => {
+    if (!source || typeof source !== "object") return;
+    const recordsSource = source.history ?? source.readings ?? source;
+    if (Array.isArray(recordsSource)) {
+      recordsSource.forEach((record, index) => addEntry(type, record, String(index), fallbackDeviceId));
+      return;
+    }
+    if (inferSensorTypeFromRecord(recordsSource) === type && getHistoryTimestamp(recordsSource) > 0) {
+      addEntry(type, recordsSource, "", fallbackDeviceId);
+      return;
+    }
+    for (const [key, entry] of Object.entries(recordsSource)) {
+      addEntry(type, entry, key, fallbackDeviceId);
+    }
+  };
+
+  for (const [topKey, topValue] of Object.entries(value || {})) {
+    if (!topValue || typeof topValue !== "object") continue;
+    const directType = aliasToSensorType[topKey.toLowerCase()];
+    if (directType) {
+      addRecordsFromBucket(directType, topValue, "");
+      continue;
+    }
+    const deviceId = topKey;
+    for (const [childKey, childValue] of Object.entries(topValue)) {
+      if (!childValue || typeof childValue !== "object") continue;
+      const childType = aliasToSensorType[childKey.toLowerCase()];
+      if (childType) {
+        addRecordsFromBucket(childType, childValue, deviceId);
+      } else {
+        const inferredType = inferSensorTypeFromRecord(childValue);
+        if (inferredType) {
+          addEntry(inferredType, childValue, childKey, deviceId);
+        }
+      }
+    }
+  }
+
+  return Object.fromEntries(
+    Object.keys(historyTypeAliases).map((type) => [
+      type,
+      sourceByType[type].sort((a, b) => getHistoryTimestamp(a) - getHistoryTimestamp(b)),
+    ])
+  );
+};
+
+const filterHistoryForDevice = (history = {}, selectedDeviceId = "", allowSingleDeviceFallback = false) => {
+  if (!selectedDeviceId) return history;
+  const hasExactMatch = Object.keys(historyTypeAliases).some((type) =>
+    (history[type] ?? []).some((record) => record.deviceId === selectedDeviceId)
+  );
+  if (!hasExactMatch && allowSingleDeviceFallback) {
+    return history;
+  }
+  return Object.fromEntries(
     Object.keys(historyTypeAliases).map((type) => [
       type,
       (history[type] ?? []).filter(
-        (record) => !selectedDeviceId || !record.deviceId || record.deviceId === selectedDeviceId
+        (record) => !record.deviceId || record.deviceId === selectedDeviceId
       ),
     ])
   );
+};
 
 const mergeSensorHistories = (stored = {}, live = {}) =>
   Object.fromEntries(
@@ -947,64 +1015,153 @@ const mergeSensorHistories = (stored = {}, live = {}) =>
   );
 
 function ReferenceChart({ type, records = [] }) {
+  const isEventType = type === "tilt" || type === "vibration";
+  const values = useMemo(() => {
+    const mapped = records
+      .map((record) => ({
+        timestamp: getHistoryTimestamp(record),
+        value: getHistoryValue(type, record),
+      }))
+      .filter((item) => item.timestamp > 0);
+    return mapped.slice(-80);
+  }, [records, type]);
+
+  const maxDataValue = values.reduce((max, item) => Math.max(max, item.value), 0);
   const config = {
-    soil: { title: "Soil Moisture Trend", label: "Moisture (%)", max: 100, ticks: ["100%", "50%", "0%"] },
-    rain: { title: "Rainfall History", label: "Rainfall (ADC)", max: 1023, ticks: ["1023", "512", "0"] },
-    tilt: { title: "Slope Movement Events", label: "Stable / detected", max: 1, ticks: ["Detected", "Stable"] },
-    vibration: { title: "Ground Vibration Events", label: "Stable / detected", max: 1, ticks: ["Detected", "Stable"] },
+    soil: {
+      title: "Soil Moisture Trend",
+      label: "Moisture (%)",
+      color: "#0e7b42",
+      max: 100,
+      ticks: [0, 50, 100],
+      formatY: (val) => `${val}%`,
+      formatVal: (val) => `${val}%`,
+    },
+    rain: {
+      title: "Rainfall History",
+      label: "Rainfall (ADC)",
+      color: "#1e6cd8",
+      max: maxDataValue > 1023 ? 4095 : 1023,
+      ticks: maxDataValue > 1023 ? [0, 2048, 4095] : [0, 512, 1023],
+      formatY: (val) => String(val),
+      formatVal: (val) => `${val} ADC`,
+    },
+    tilt: {
+      title: "Slope Movement Events",
+      label: "Stable / Detected",
+      color: "#7c3aed",
+      max: 1,
+      ticks: [0, 1],
+      formatY: (val) => (val >= 1 ? "Detected" : "Stable"),
+      formatVal: (val) => (val >= 1 ? "Detected" : "Stable"),
+    },
+    vibration: {
+      title: "Ground Vibration Events",
+      label: "Stable / Detected",
+      color: "#dc2626",
+      max: 1,
+      ticks: [0, 1],
+      formatY: (val) => (val >= 1 ? "Detected" : "Stable"),
+      formatVal: (val) => (val >= 1 ? "Detected" : "Stable"),
+    },
   }[type];
-  const values = records.map((record) => ({ timestamp: getHistoryTimestamp(record), value: getHistoryValue(type, record) })).filter((record) => record.timestamp > 0);
+
   const start = values[0]?.timestamp ?? 0;
   const end = values.at(-1)?.timestamp ?? start;
   const span = Math.max(end - start, 1);
-  const points = values.map((record) => {
-    const x = 10 + ((record.timestamp - start) / span) * 230;
-    const y = 112 - (Math.min(Math.max(record.value, 0), config.max) / config.max) * 96;
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  }).join(" ");
+  const multiDay = span > 24 * 60 * 60 * 1000;
+  const latest = values.at(-1);
+
+  const formatAxisTime = (ts) =>
+    multiDay
+      ? new Date(ts).toLocaleDateString([], { month: "short", day: "numeric" })
+      : new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
   return (
-    <div className="dashboard-card flex min-h-[250px] min-w-0 flex-col p-4">
-      <div className="text-center text-sm font-bold text-[#27352f]">{config.title}</div>
-      <div className="mt-1 flex items-center justify-center gap-1.5 text-xs text-[#64748b]">
-        <span className="h-2 w-2 rounded-full bg-[#2f6f4e]" />
-        <span>{config.label}</span>
+    <div className="dashboard-card flex min-h-[260px] min-w-0 flex-col p-4">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="truncate text-sm font-bold text-[#27352f]">{config.title}</div>
+          <div className="mt-1 flex items-center gap-1.5 text-xs text-[#64748b]">
+            <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: config.color }} />
+            <span className="truncate">{config.label}</span>
+          </div>
+        </div>
+        {latest && (
+          <span
+            className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold"
+            style={{ backgroundColor: `${config.color}14`, color: config.color }}
+          >
+            {config.formatVal(latest.value)}
+          </span>
+        )}
       </div>
+
       {values.length === 0 ? (
         <div className="mt-4 flex flex-1 items-center justify-center rounded-lg border border-dashed border-[#d7e1da] bg-[#f8fbf9] px-4 text-center text-xs leading-5 text-[#64748b]">
           No timestamped Firebase history for this period.
         </div>
       ) : (
-        <div className="mt-4 flex flex-1 gap-3">
-          <div className="flex h-[150px] w-14 shrink-0 flex-col justify-between py-1 text-right text-[10px] font-medium text-[#64748b]">
-            {config.ticks.map((tick) => <span key={tick}>{tick}</span>)}
-          </div>
-          <div className="min-w-0 flex-1">
-            <svg viewBox="0 0 250 120" className="h-[150px] w-full" preserveAspectRatio="none" aria-label={`${config.title} chart`}>
-              <g stroke="#e8eeea" strokeWidth="1">
-                <line x1="10" y1="16" x2="240" y2="16" />
-                <line x1="10" y1="64" x2="240" y2="64" />
-                <line x1="10" y1="112" x2="240" y2="112" />
-              </g>
-              <polyline points={points} fill="none" stroke="#2f6f4e" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
-              {values.map((record, index) => {
-                const [cx, cy] = points.split(" ")[index].split(",");
-                return <circle key={`${record.timestamp}-${index}`} cx={cx} cy={cy} r="3" fill="#2f6f4e" />;
-              })}
-            </svg>
-            <div className="mt-1 flex justify-between text-[10px] text-[#718078]">
-              <span>
-                {span > 24 * 60 * 60 * 1000
-                  ? new Date(start).toLocaleDateString([], { month: "short", day: "numeric" })
-                  : new Date(start).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-              </span>
-              <span>
-                {span > 24 * 60 * 60 * 1000
-                  ? new Date(end).toLocaleDateString([], { month: "short", day: "numeric" })
-                  : new Date(end).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-              </span>
-            </div>
-          </div>
+        <div className="mt-3 h-[175px] w-full min-w-0">
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={values} margin={{ top: 8, right: 10, left: -12, bottom: 2 }}>
+              <defs>
+                <linearGradient id={`chart-grad-${type}`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor={config.color} stopOpacity={0.22} />
+                  <stop offset="95%" stopColor={config.color} stopOpacity={0.02} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid stroke="#edf2ee" strokeDasharray="3 3" vertical={false} />
+              <XAxis
+                dataKey="timestamp"
+                type="number"
+                scale="time"
+                domain={values.length === 1 ? [start - 60000, start + 60000] : ["dataMin", "dataMax"]}
+                tickFormatter={formatAxisTime}
+                tick={{ fontSize: 10, fill: "#718078" }}
+                axisLine={{ stroke: "#e2e8e4" }}
+                tickLine={false}
+                minTickGap={28}
+              />
+              <YAxis
+                domain={[0, config.max]}
+                ticks={config.ticks}
+                tickFormatter={config.formatY}
+                tick={{ fontSize: 10, fill: "#718078" }}
+                axisLine={false}
+                tickLine={false}
+                width={isEventType ? 52 : 44}
+              />
+              <Tooltip
+                labelFormatter={(ts) =>
+                  new Date(Number(ts)).toLocaleString([], {
+                    month: "short",
+                    day: "numeric",
+                    hour: "numeric",
+                    minute: "2-digit",
+                    second: "2-digit",
+                  })
+                }
+                formatter={(val) => [config.formatVal(Number(val)), config.label]}
+                contentStyle={{
+                  borderRadius: "10px",
+                  border: "1px solid #dfe7e1",
+                  fontSize: "11px",
+                  boxShadow: "0 8px 20px rgba(15, 23, 42, 0.08)",
+                }}
+              />
+              <Area
+                type={isEventType ? "stepAfter" : "monotone"}
+                dataKey="value"
+                stroke={config.color}
+                strokeWidth={2.2}
+                fill={`url(#chart-grad-${type})`}
+                dot={values.length <= 24 ? { r: 3, fill: config.color, strokeWidth: 1.5, stroke: "#ffffff" } : false}
+                activeDot={{ r: 4.5, fill: config.color, stroke: "#ffffff", strokeWidth: 2 }}
+                isAnimationActive={false}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
         </div>
       )}
     </div>
@@ -1104,16 +1261,7 @@ function DeviceManagement({ monitoringSensorData = [], onSelectDevice, currentUs
   const [devices, setDevices] = useState({});
   const devicesRef = useRef({});
   const announcementSeenRef = useRef({});
-  const [pairing, setPairing] = useState(false);
-  const [wifiSsid, setWifiSsid] = useState("");
-  const [wifiPassword, setWifiPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [pairMode, setPairMode] = useState("manual");
-  const [scanError, setScanError] = useState("");
   const [selectedDevice, setSelectedDevice] = useState(null);
-  const videoRef = useRef(null);
-  const streamRef = useRef(null);
-  const scanFrameRef = useRef(null);
   const visibleDevices = Object.values(devices).filter((device) =>
     device?.pairingStatus !== "paired" ||
     (currentUser?.uid && device.pairedByUid === currentUser.uid) ||
@@ -1145,18 +1293,13 @@ function DeviceManagement({ monitoringSensorData = [], onSelectDevice, currentUs
       }
     });
   }, []);
-  const stopCamera = () => { streamRef.current?.getTracks().forEach((track) => track.stop()); streamRef.current = null; };
-  useEffect(() => () => { stopCamera(); if (scanFrameRef.current) cancelAnimationFrame(scanFrameRef.current); }, []);
-  const hashPassword = async (password) => { const bytes = new TextEncoder().encode(password); const digest = await crypto.subtle.digest("SHA-256", bytes); return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, "0")).join(""); };
-  const pair = async (event) => { event.preventDefault(); setBusy(true); try { const normalizedSsid = wifiSsid.trim(); if (!normalizedSsid || !wifiPassword) throw new Error("Enter the fixed Wi-Fi SSID and password printed with the ESP32."); const passwordHash = await hashPassword(wifiPassword); const device = Object.values(devicesRef.current).find((item) => item?.pairingStatus !== "paired" && item.productSsid === normalizedSsid && item.productPasswordHash === passwordHash); if (!device?.deviceId) throw new Error("No ESP32 matches those credentials. Check the printed SSID and password."); const normalizedId = device.deviceId; const qrPayload = JSON.stringify({ type: "slopesense-device", deviceId: normalizedId, name: device.name || "ESP32 Monitoring Device", connection: `Connected through ${normalizedSsid}`, sensorTypes: device.sensorTypes || ["rain", "soilMoisture", "tilt", "vibration"] }); await update(dbRef(firebaseDatabase, `monitoringDevices/${normalizedId}`), { pairingStatus: "paired", assignedLocation: null, wifiSsid: normalizedSsid, pairingQrPayload: qrPayload, qrRemovedAt: null, pairedAt: Date.now(), pairedByUid: firebaseAuth?.currentUser?.uid || null, pairedByEmail: firebaseAuth?.currentUser?.email || null }); setPairing(false); setWifiSsid(""); setWifiPassword(""); toast.success("ESP32 paired and QR generated"); } catch (error) { toast.error(error.message); } finally { setBusy(false); } };
   const removeQr = async (device) => { if (!window.confirm(`Remove the pairing and QR for ${device.assignedLocation || device.deviceId}? Historical readings will be preserved.`)) return; try { const clearedDevice = { ...device, pairingStatus: "unpaired", assignedLocation: null, wifiSsid: null, wifiPassword: null, pairingQrPayload: null, qrRemovedAt: Date.now(), pairedByUid: null, pairedByEmail: null, unpairedAt: Date.now() }; devicesRef.current[device.deviceId] = clearedDevice; setDevices((current) => ({ ...current, [device.deviceId]: clearedDevice })); await update(dbRef(firebaseDatabase, `monitoringDevices/${device.deviceId}`), { pairingStatus: "unpaired", assignedLocation: null, wifiSsid: null, wifiPassword: null, pairingQrPayload: null, qrRemovedAt: Date.now(), pairedByUid: null, pairedByEmail: null, unpairedAt: Date.now() }); toast.success("Pairing and QR removed; device is ready for a fresh pair"); } catch (error) { toast.error(error.message || "Unable to remove the pairing."); } };
   const qrUrl = (device) => `https://quickchart.io/qr?size=800&margin=2&text=${encodeURIComponent(device.pairingQrPayload || JSON.stringify({ type: "slopesense-device", deviceId: device.deviceId, name: device.name || "ESP32 Monitoring Device", sensorTypes: device.sensorTypes || [] }))}`;
   const downloadQr = async (device) => { try { const response = await fetch(qrUrl(device)); if (!response.ok) throw new Error("Unable to download the QR code."); const blob = await response.blob(); const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = `${device.deviceId}-pairing-qr.png`; document.body.appendChild(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(link.href), 1000); } catch (error) { toast.error(error.message || "Unable to download the QR code."); } };
   const printQr = (device) => { const printWindow = window.open("", "_blank", "noopener,noreferrer,width=700,height=800"); if (!printWindow) return toast.error("Allow pop-ups to preview the QR code."); const imageUrl = qrUrl(device); printWindow.document.write(`<html><head><title>${device.deviceId} Pairing QR</title><style>body{font-family:Arial,sans-serif;text-align:center;padding:32px;color:#27352f}main{max-width:560px;margin:0 auto}img{display:block;width:420px;max-width:90vw;margin:24px auto}h1{font-size:22px}p{font-family:monospace;color:#52635a}.actions{display:flex;justify-content:center;gap:12px;margin-top:24px}button{border:0;border-radius:8px;background:#087442;color:#fff;cursor:pointer;font-weight:700;padding:12px 20px}button.secondary{background:#e8f2eb;color:#087442}@media print{.actions{display:none}body{padding:0}}</style></head><body><main><h1>SlopeSense ESP32 Pairing</h1><p>${device.deviceId}</p><img src="${imageUrl}" alt="Pairing QR code for ${device.deviceId}" /><div class="actions"><button onclick="window.print()">Print QR</button><button class="secondary" onclick="window.close()">Close Preview</button></div></main></body></html>`); printWindow.document.close(); };
   return <section className="dashboard-card p-5 sm:p-6">
-    <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#edf0ed] pb-4"><div><h2 className="dashboard-section-title">ESP32 Monitoring Devices</h2><p className="mt-1 text-xs text-[#64748b]">One device groups the four environmental sensors and one deployment location.</p></div><div className="flex gap-2"><button type="button" onClick={() => setPairing(true)} className="rounded-lg border border-[#087442] px-3 py-2 text-xs font-bold text-[#087442]">Pair New Device</button></div></div>
+    <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#edf0ed] pb-4"><div><h2 className="dashboard-section-title">ESP32 Monitoring Devices</h2><p className="mt-1 text-xs text-[#64748b]">One device groups the four environmental sensors and one deployment location.</p></div></div>
     {visibleDevices.filter((device) => device.pairingQrPayload).length > 0 && <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{visibleDevices.filter((device) => device.pairingQrPayload).map((device) => <div key={`qr-${device.deviceId}`} className="rounded-xl border border-[#b9d8c5] bg-[#f6fbf7] p-4"><div className="text-xs font-bold text-[#087442]">{device.assignedLocation || "Assigned deployment"}</div><div className="mt-1 font-mono text-sm font-extrabold text-[#27352f]">{device.deviceId}</div><button type="button" onClick={() => { setSelectedDevice(device); onSelectDevice?.(device); }} className="mt-3 block w-full rounded-lg bg-white p-3 transition hover:ring-2 hover:ring-[#087442]/30"><img className="mx-auto aspect-square w-full max-w-[240px]" alt={`Device information QR code for ${device.assignedLocation || device.deviceId}`} src={qrUrl(device)} /><span className="mt-2 block text-[10px] font-bold text-[#087442]">View deployment readings</span></button><p className="mt-2 text-center text-[10px] text-[#64748b]">Device information QR · SSID: {device.wifiSsid || "configured"}</p><div className="mt-3 grid grid-cols-2 gap-2"><button type="button" onClick={() => downloadQr(device)} className="rounded-lg border border-[#b9d8c5] bg-white px-3 py-2 text-xs font-bold text-[#087442]">Download QR</button><button type="button" onClick={() => printQr(device)} className="rounded-lg bg-[#087442] px-3 py-2 text-xs font-bold text-white">Print QR</button></div><button type="button" onClick={() => removeQr(device)} className="mt-2 w-full rounded-lg border border-[#f1c4bd] bg-white px-3 py-2 text-xs font-bold text-[#b42318] transition hover:bg-[#fff4f2]">Remove Pairing & QR</button></div>)}</div>}
-    {pairing && <><button type="button" onClick={() => setPairing(false)} className="fixed inset-0 z-40 bg-slate-950/40 backdrop-blur-[2px]" /><div className="fixed inset-x-3 top-1/2 z-50 max-h-[92vh] -translate-y-1/2 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:left-1/2 sm:w-full sm:max-w-lg sm:-translate-x-1/2 sm:p-6"><div className="flex items-start justify-between"><div><h3 className="text-lg font-extrabold text-[#111827]">Pair New Device</h3><p className="mt-1 text-xs text-[#64748b]">Enter the fixed Wi-Fi details printed with the ESP32 package.</p></div><button type="button" onClick={() => setPairing(false)} className="rounded-lg p-1 hover:bg-slate-100"><X size={18} /></button></div><form onSubmit={pair} className="mt-5 rounded-xl border border-[#dfe7e1] p-4"><div className="grid gap-3"><input required value={wifiSsid} onChange={(e) => setWifiSsid(e.target.value)} placeholder="Fixed Wi-Fi SSID" className="w-full rounded-lg border border-[#dfe7e1] px-3 py-3 text-xs outline-none focus:border-[#087442]" /><input required type="password" value={wifiPassword} onChange={(e) => setWifiPassword(e.target.value)} placeholder="Fixed Wi-Fi password" className="w-full rounded-lg border border-[#dfe7e1] px-3 py-3 text-xs outline-none focus:border-[#087442]" /></div><button disabled={busy} className="mt-4 w-full rounded-lg bg-[#087442] px-4 py-3 text-xs font-bold text-white disabled:opacity-50">{busy ? "Pairing..." : "Pair Device"}</button></form></div></>}
   </section>;
 }
 
@@ -1178,7 +1321,7 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
   const rangeMilliseconds = { "1D": 1 * dayMs, "7D": 7 * dayMs, "14D": 14 * dayMs, "30D": 30 * dayMs, ALL: null };
   const selectedRangeMs = rangeMilliseconds[activeTimeRange];
   const cutoff = selectedRangeMs ? Date.now() - selectedRangeMs : 0;
-  const deviceScopedHistory = filterHistoryForDevice(sensorHistory, selectedDeviceId);
+  const deviceScopedHistory = sensorHistory;
   const filteredHistory = Object.fromEntries(
     Object.keys(historyTypeAliases).map((type) => [type, (deviceScopedHistory[type] ?? []).filter((record) => getHistoryTimestamp(record) >= cutoff)])
   );
@@ -4863,7 +5006,7 @@ export default function Home() {
   const displayedLiveSensors = hasPairedDevice ? liveSensors : {};
   const mergedSensorHistory = mergeSensorHistories(sensorHistory, liveSensorHistory);
   const displayedSensorHistory = hasPairedDevice
-    ? filterHistoryForDevice(mergedSensorHistory, selectedDeviceId)
+    ? filterHistoryForDevice(mergedSensorHistory, selectedDeviceId, pairedDevices.length <= 1)
     : {};
   const sensorData = buildSensorData(displayedLiveSensors, sensorThresholds);
   const monitoringSensorData = buildMonitoringSensorData(displayedLiveSensors, sensorThresholds);
