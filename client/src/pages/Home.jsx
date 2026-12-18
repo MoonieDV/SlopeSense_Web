@@ -130,7 +130,7 @@ const getDetectionState = (sensor = {}, candidateFields = []) => {
   return false;
 };
 
-const SENSOR_HEARTBEAT_TIMEOUT_MS = 10 * 60 * 1000;
+const SENSOR_HEARTBEAT_TIMEOUT_MS = 90 * 1000;
 
 const getSensorTimestamp = (sensor = {}) => {
   for (const raw of [sensor.updatedAt, sensor.receivedAt, sensor.timestamp]) {
@@ -154,11 +154,32 @@ const getSensorTimestamp = (sensor = {}) => {
 
 const isSensorOffline = (sensor = {}) => {
   if (!sensor || Object.keys(sensor).length === 0) return true;
+  if (sensor.offline === true || String(sensor.connectionStatus ?? sensor.status ?? "").toLowerCase() === "offline") {
+    return true;
+  }
 
   // lastSeenAt is the browser receipt time fallback for firmware that sends
   // uptime instead of an epoch timestamp.
   const lastSeenAt = getSensorTimestamp(sensor) || Number(sensor.lastSeenAt);
   return !Number.isFinite(lastSeenAt) || lastSeenAt <= 0 || Date.now() - lastSeenAt > SENSOR_HEARTBEAT_TIMEOUT_MS;
+};
+
+const isDeviceNodeOffline = (device = null, liveSensors = {}) => {
+  if (!device) return true;
+  if (String(device.connectionStatus ?? "").toLowerCase() === "offline") return true;
+
+  const commTs = Number(device.lastCommunicationAt ?? 0);
+  const normalizedCommTs = commTs > 0 && commTs < 1e12 ? commTs * 1000 : commTs;
+  const sensorTimes = Object.values(liveSensors || {})
+    .map((sensor) => getSensorTimestamp(sensor) || Number(sensor?.lastSeenAt || 0))
+    .filter((ts) => Number.isFinite(ts) && ts > 0);
+  const latestActivity = Math.max(
+    Number.isFinite(normalizedCommTs) && normalizedCommTs >= Date.UTC(2020, 0, 1) ? normalizedCommTs : 0,
+    ...sensorTimes
+  );
+
+  if (latestActivity <= 0) return true;
+  return Date.now() - latestActivity > SENSOR_HEARTBEAT_TIMEOUT_MS;
 };
 
 const defaultSensorThresholds = { soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 30, rainTrigger: 60, rainEvacuation: 80, rainDryRaw: 0, rainWetRaw: 4095, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800, vibrationEnabled: true, vibrationAlertLevel: "CAUTION" };
@@ -5494,40 +5515,51 @@ export default function Home() {
         return;
       }
 
+      const activeDevice = pairedDevices.find((device) => device.deviceId === selectedDeviceId);
+      const rawCommTs = Number(activeDevice?.lastCommunicationAt ?? 0);
+      const deviceCommTs = rawCommTs > 0 && rawCommTs < 1e12 ? rawCommTs * 1000 : rawCommTs;
+      const fallbackSeenAt = Number.isFinite(deviceCommTs) && deviceCommTs >= Date.UTC(2020, 0, 1)
+        ? deviceCommTs
+        : undefined;
+
       const nextSensors = {
         soil: Object.keys(soil).length === 0 ? {} : {
           moisturePercent: hasNumericReading(soil.moisturePercent) ? Number(soil.moisturePercent) : null,
           rawValue: Number(soil.rawValue ?? 0),
           level: soil.level ?? "NORMAL",
           sensorType: soil.sensorType ?? "soilMoisture",
+          connectionStatus: soil.connectionStatus,
           updatedAt: getSensorTimestamp(soil),
           receivedAt: getSensorTimestamp(soil),
-          lastSeenAt: getSensorTimestamp(soil) ? undefined : Date.now(),
+          lastSeenAt: getSensorTimestamp(soil) ? undefined : fallbackSeenAt,
         },
         rain: Object.keys(rain).length === 0 ? {} : {
           rawValue: Number(rain.rawValue ?? rain.rainRawValue ?? rain.value ?? 0),
           level: rain.level ?? "DRY",
+          connectionStatus: rain.connectionStatus,
           updatedAt: getSensorTimestamp(rain),
           receivedAt: getSensorTimestamp(rain),
-          lastSeenAt: getSensorTimestamp(rain) ? undefined : Date.now(),
+          lastSeenAt: getSensorTimestamp(rain) ? undefined : fallbackSeenAt,
         },
         tilt: Object.keys(tilt).length === 0 ? {} : {
           tiltDetected: getDetectionState(tilt, ["tiltDetected", "detected", "value", "level", "status"]),
           level: tilt.level ?? (getDetectionState(tilt, ["tiltDetected", "detected", "value", "level", "status"]) ? "TILT DETECTED" : "STABLE"),
           sensorType: tilt.sensorType ?? "tilt",
           tiltChange: Number(tilt.tiltChange ?? tilt.changeX ?? tilt.changeY ?? 0),
+          connectionStatus: tilt.connectionStatus,
           updatedAt: getSensorTimestamp(tilt),
           receivedAt: getSensorTimestamp(tilt),
-          lastSeenAt: getSensorTimestamp(tilt) ? undefined : Date.now(),
+          lastSeenAt: getSensorTimestamp(tilt) ? undefined : fallbackSeenAt,
         },
         vibration: Object.keys(vibration).length === 0 ? {} : {
           vibrationDetected: getDetectionState(vibration, ["vibrationDetected", "detected", "value", "level", "status"]),
           level: vibration.level ?? (getDetectionState(vibration, ["vibrationDetected", "detected", "value", "level", "status"]) ? "VIBRATION DETECTED" : "NORMAL"),
           sensorType: vibration.sensorType ?? "vibration",
           vibrationValue: Number(vibration.value ?? vibration.rawValue ?? 0),
+          connectionStatus: vibration.connectionStatus,
           updatedAt: getSensorTimestamp(vibration),
           receivedAt: getSensorTimestamp(vibration),
-          lastSeenAt: getSensorTimestamp(vibration) ? undefined : Date.now(),
+          lastSeenAt: getSensorTimestamp(vibration) ? undefined : fallbackSeenAt,
         },
       };
 
@@ -5742,7 +5774,9 @@ export default function Home() {
   if (page === "login") return <Login onEnter={() => { localStorage.removeItem("slopesense-explicit-logout"); setPage("dashboard"); }} onForgotPassword={() => setPage("forgot-password")} />;
   if (page === "forgot-password") return <ForgotPassword onBack={() => setPage("login")} />;
   const [title, subtitle] = pageMeta[page];
-  const displayedLiveSensors = hasPairedDevice ? liveSensors : {};
+  const activeAlertDevice = pairedDevices.find((device) => device.deviceId === selectedDeviceId);
+  const nodeOffline = !hasPairedDevice || isDeviceNodeOffline(activeAlertDevice, liveSensors);
+  const displayedLiveSensors = hasPairedDevice && !nodeOffline ? liveSensors : {};
   const mergedSensorHistory = mergeSensorHistories(sensorHistory, liveSensorHistory);
   const displayedSensorHistory = hasPairedDevice
     ? filterHistoryForDevice(mergedSensorHistory, selectedDeviceId, pairedDevices.length <= 1)
@@ -5756,7 +5790,6 @@ export default function Home() {
       : `Barangay ${profile.barangay.trim()}`
     : "";
   const profileLocation = [barangayLabel, profile.city?.trim()].filter(Boolean).join(", ") || "Barangay location not set";
-  const activeAlertDevice = pairedDevices.find((device) => device.deviceId === selectedDeviceId);
   const alertLocation = activeAlertDevice?.assignedLocation || profileLocation;
   const currentDateLabel = currentDateTime.toLocaleDateString("en-PH", {
     timeZone: "Asia/Manila",
