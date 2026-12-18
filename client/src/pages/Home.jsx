@@ -854,8 +854,18 @@ const historyTypeAliases = {
 };
 
 const getHistoryTimestamp = (record = {}) => {
-  const value = Number(record.timestamp ?? record.createdAt ?? record.recordedAt ?? record.time ?? 0);
-  return value > 0 && value < 1e12 ? value * 1000 : value;
+  for (const raw of [record.timestamp, record.createdAt, record.recordedAt, record.updatedAt, record.receivedAt, record.time]) {
+    if (raw === undefined || raw === null || raw === "") continue;
+    const numeric = Number(raw);
+    if (Number.isFinite(numeric) && numeric > 0) {
+      const timestamp = numeric < 1e12 ? numeric * 1000 : numeric;
+      if (timestamp >= Date.UTC(2020, 0, 1)) return timestamp;
+      continue;
+    }
+    const parsed = Date.parse(String(raw));
+    if (Number.isFinite(parsed) && parsed >= Date.UTC(2020, 0, 1)) return parsed;
+  }
+  return 0;
 };
 
 const getReportTimestamp = (item = {}) => {
@@ -914,9 +924,28 @@ const filterHistoryForDevice = (history = {}, selectedDeviceId = "") =>
     Object.keys(historyTypeAliases).map((type) => [
       type,
       (history[type] ?? []).filter(
-        (record) => Boolean(selectedDeviceId && record.deviceId === selectedDeviceId)
+        (record) => !selectedDeviceId || !record.deviceId || record.deviceId === selectedDeviceId
       ),
     ])
+  );
+
+const mergeSensorHistories = (stored = {}, live = {}) =>
+  Object.fromEntries(
+    Object.keys(historyTypeAliases).map((type) => {
+      const combined = [...(stored[type] ?? []), ...(live[type] ?? [])];
+      const seen = new Set();
+      const deduped = [];
+      for (const record of combined) {
+        const ts = getHistoryTimestamp(record);
+        if (!ts) continue;
+        const key = `${record.deviceId || ""}|${ts}|${getHistoryValue(type, record)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        deduped.push(record);
+      }
+      deduped.sort((a, b) => getHistoryTimestamp(a) - getHistoryTimestamp(b));
+      return [type, deduped];
+    })
   );
 
 function ReferenceChart({ type, records = [] }) {
@@ -1139,6 +1168,10 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
     environmentHistoryPage * environmentHistoryPageSize,
   );
   useEffect(() => {
+    setEnvironmentHistoryPage(1);
+  }, [selectedDeviceId]);
+
+  useEffect(() => {
     setEnvironmentHistoryPage((page) => Math.min(page, environmentHistoryPageCount));
   }, [environmentHistoryPageCount]);
 
@@ -1203,8 +1236,8 @@ function SensorsPage({ monitoringSensorData = [], sensorHistory = {}, currentUse
               <tbody className="divide-y divide-[#f1f5f9]">
                 {environmentalEvents.length === 0 ? (
                   <tr><td colSpan={4} className="py-10 text-center text-xs text-[#64748b]">No meaningful environmental events are stored in Firebase yet.</td></tr>
-                ) : visibleEnvironmentalEvents.map((row) => (
-                  <tr key={`${row.timestamp}-${row.event}`} className={`text-xs text-[#475569] hover:bg-[#f8fbf9] ${row.isFallback ? "bg-[#fffdf5]" : ""}`}>
+                ) : visibleEnvironmentalEvents.map((row, index) => (
+                  <tr key={`${row.timestamp}-${row.event}-${index}`} className={`text-xs text-[#475569] hover:bg-[#f8fbf9] ${row.isFallback ? "bg-[#fffdf5]" : ""}`}>
                     <td data-label="Time" className="py-3.5 pr-4 whitespace-nowrap">{new Date(row.timestamp).toLocaleString([], { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}</td>
                     <td data-label="Event" className="py-3.5 pr-4 font-bold text-[#1e293b]">{row.event}</td>
                     <td data-label="Reading / Condition" className="py-3.5 pr-4 whitespace-nowrap">{row.reading}</td>
@@ -4400,6 +4433,8 @@ export default function Home() {
   const [sensorThresholds, setSensorThresholds] = useState(defaultSensorThresholds);
   const [liveNotificationCount, setLiveNotificationCount] = useState(0);
   const [sensorHistory, setSensorHistory] = useState({ soil: [], rain: [], tilt: [], vibration: [] });
+  const [liveSensorHistory, setLiveSensorHistory] = useState({ soil: [], rain: [], tilt: [], vibration: [] });
+  const lastLiveHistorySignatureRef = useRef({});
   const [dashboardIncidentReports, setDashboardIncidentReports] = useState([]);
   const [highlightedReportId, setHighlightedReportId] = useState(null);
   const [userMap, setUserMap] = useState({});
@@ -4600,6 +4635,64 @@ export default function Home() {
 
       setLiveSensors(nextSensors);
 
+      const liveEntriesToAppend = {};
+      if (Object.keys(nextSensors.soil).length > 0 && hasNumericReading(nextSensors.soil.moisturePercent)) {
+        const ts = nextSensors.soil.updatedAt || Date.now();
+        const sig = `${selectedDeviceId}|${nextSensors.soil.moisturePercent}|${ts}`;
+        if (lastLiveHistorySignatureRef.current.soil !== sig) {
+          lastLiveHistorySignatureRef.current.soil = sig;
+          liveEntriesToAppend.soil = {
+            deviceId: selectedDeviceId,
+            timestamp: ts,
+            moisturePercent: Number(nextSensors.soil.moisturePercent),
+          };
+        }
+      }
+      if (Object.keys(nextSensors.rain).length > 0) {
+        const ts = nextSensors.rain.updatedAt || Date.now();
+        const sig = `${selectedDeviceId}|${nextSensors.rain.rawValue}|${ts}`;
+        if (lastLiveHistorySignatureRef.current.rain !== sig) {
+          lastLiveHistorySignatureRef.current.rain = sig;
+          liveEntriesToAppend.rain = {
+            deviceId: selectedDeviceId,
+            timestamp: ts,
+            rawValue: Number(nextSensors.rain.rawValue ?? 0),
+          };
+        }
+      }
+      if (Object.keys(nextSensors.tilt).length > 0) {
+        const ts = nextSensors.tilt.updatedAt || Date.now();
+        const sig = `${selectedDeviceId}|${Boolean(nextSensors.tilt.tiltDetected)}|${ts}`;
+        if (lastLiveHistorySignatureRef.current.tilt !== sig) {
+          lastLiveHistorySignatureRef.current.tilt = sig;
+          liveEntriesToAppend.tilt = {
+            deviceId: selectedDeviceId,
+            timestamp: ts,
+            tiltDetected: Boolean(nextSensors.tilt.tiltDetected),
+          };
+        }
+      }
+      if (Object.keys(nextSensors.vibration).length > 0) {
+        const ts = nextSensors.vibration.updatedAt || Date.now();
+        const sig = `${selectedDeviceId}|${Boolean(nextSensors.vibration.vibrationDetected)}|${ts}`;
+        if (lastLiveHistorySignatureRef.current.vibration !== sig) {
+          lastLiveHistorySignatureRef.current.vibration = sig;
+          liveEntriesToAppend.vibration = {
+            deviceId: selectedDeviceId,
+            timestamp: ts,
+            vibrationDetected: Boolean(nextSensors.vibration.vibrationDetected),
+          };
+        }
+      }
+      if (Object.keys(liveEntriesToAppend).length > 0) {
+        setLiveSensorHistory((previous) => ({
+          soil: liveEntriesToAppend.soil ? [...(previous.soil ?? []), liveEntriesToAppend.soil].slice(-200) : (previous.soil ?? []),
+          rain: liveEntriesToAppend.rain ? [...(previous.rain ?? []), liveEntriesToAppend.rain].slice(-200) : (previous.rain ?? []),
+          tilt: liveEntriesToAppend.tilt ? [...(previous.tilt ?? []), liveEntriesToAppend.tilt].slice(-200) : (previous.tilt ?? []),
+          vibration: liveEntriesToAppend.vibration ? [...(previous.vibration ?? []), liveEntriesToAppend.vibration].slice(-200) : (previous.vibration ?? []),
+        }));
+      }
+
       const soilTriggered = Object.keys(nextSensors.soil).length > 0 && hasNumericReading(nextSensors.soil.moisturePercent) && Number(nextSensors.soil.moisturePercent) >= sensorThresholds.soilWarning;
       const rainTriggered = Object.keys(nextSensors.rain).length > 0 && (Number(nextSensors.rain.rawValue) >= sensorThresholds.rainAdvisory || String(nextSensors.rain.level).toLowerCase() !== "dry");
       const tiltTriggered = Boolean(nextSensors.tilt.tiltDetected);
@@ -4736,8 +4829,12 @@ export default function Home() {
   if (page === "forgot-password") return <ForgotPassword onBack={() => setPage("login")} />;
   const [title, subtitle] = pageMeta[page];
   const displayedLiveSensors = hasPairedDevice ? liveSensors : {};
+  const mergedSensorHistory = useMemo(
+    () => mergeSensorHistories(sensorHistory, liveSensorHistory),
+    [sensorHistory, liveSensorHistory]
+  );
   const displayedSensorHistory = hasPairedDevice
-    ? filterHistoryForDevice(sensorHistory, selectedDeviceId)
+    ? filterHistoryForDevice(mergedSensorHistory, selectedDeviceId)
     : {};
   const sensorData = buildSensorData(displayedLiveSensors, sensorThresholds);
   const monitoringSensorData = buildMonitoringSensorData(displayedLiveSensors, sensorThresholds);
