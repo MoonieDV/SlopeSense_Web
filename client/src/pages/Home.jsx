@@ -797,26 +797,46 @@ function ActivityList({ title, rows, action }) {
   );
 }
 
-function MonitoringThresholdGuide({ soilWarning = 70, rainTrigger = 601, sensitivity = "medium" }) {
-  const soilDanger = Math.min(100, soilWarning + 10);
-  const rainAdvisory = Math.max(0, rainTrigger - 300);
-  const rainHeavy = Math.min(1023, rainTrigger + 200);
-  const movementThreshold = sensitivity === "high" ? "2° change" : sensitivity === "low" ? "10° change" : "5° change";
+function MonitoringThresholdGuide({
+  soilAdvisory = 60,
+  soilWarning = 75,
+  soilEvacuation = 90,
+  rainAdvisory = 301,
+  rainTrigger = 601,
+  rainEvacuation = 801,
+  tiltWarning = 5,
+  vibrationWarning = 600,
+}) {
+  const rainMax = rainEvacuation > 1023 ? 4095 : 1023;
   const groups = [
     {
       title: "Soil Moisture",
       icon: Droplet,
-      ranges: ["Below 40% · Normal", "40–59% · Caution", "60–79% · Warning", "80% or higher · Danger"],
+      ranges: [
+        `Below ${soilAdvisory}% - Normal`,
+        `${soilAdvisory}–${Math.max(soilAdvisory, soilWarning - 1)}% - Caution`,
+        `${soilWarning}–${Math.max(soilWarning, soilEvacuation - 1)}% - Warning`,
+        `${soilEvacuation}% or higher - Danger`,
+      ],
     },
     {
-      title: "Rainfall (0–1023 ADC)",
+      title: `Rainfall (0–${rainMax} ADC)`,
       icon: CloudRain,
-      ranges: ["0–300 · Dry", "301–600 · Light", "601–800 · Moderate", "801–1023 · Heavy"],
+      ranges: [
+        `0–${Math.max(0, rainAdvisory - 1)} - Dry / Normal`,
+        `${rainAdvisory}–${Math.max(rainAdvisory, rainTrigger - 1)} - Light / Caution`,
+        `${rainTrigger}–${Math.max(rainTrigger, rainEvacuation - 1)} - Moderate / Warning`,
+        `${rainEvacuation}–${rainMax} - Heavy / Danger`,
+      ],
     },
     {
       title: "Tilt and Vibration",
       icon: Activity,
-      ranges: ["Stable · No movement detected", "Detected · Warning indicator"],
+      ranges: [
+        "Stable - No movement detected",
+        `Tilt threshold - ${tiltWarning}° change`,
+        `Vibration threshold - ${vibrationWarning} raw`,
+      ],
     },
   ];
 
@@ -831,7 +851,7 @@ function MonitoringThresholdGuide({ soilWarning = 70, rainTrigger = 601, sensiti
               {title}
             </div>
             <ul className="mt-2 space-y-1.5 text-xs leading-5 text-[#64748b]">
-              {(title === "Soil Moisture" ? [`Below ${Math.max(0, soilWarning - 30)}% - Normal`, `${Math.max(0, soilWarning - 30)}-${Math.max(0, soilWarning - 1)}% - Caution`, `${soilWarning}-${Math.max(soilWarning, soilDanger - 1)}% - Warning`, `${soilDanger}% or higher - Danger`] : title.startsWith("Rainfall") ? [`0-${Math.max(0, rainAdvisory - 1)} - Dry / Normal`, `${rainAdvisory}-${Math.max(rainAdvisory, rainTrigger - 1)} - Light / Caution`, `${rainTrigger}-${Math.max(rainTrigger, rainHeavy - 1)} - Moderate / Warning`, `${rainHeavy}-1023 - Heavy / Danger`] : ["Stable - No movement detected", `Detected - Warning indicator (${movementThreshold})`]).map((range) => (
+              {ranges.map((range) => (
                 <li key={range} className="flex gap-2">
                   <span className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${range.includes("Danger") ? "bg-[#b91c1c]" : "bg-[#5f806d]"}`} />
                   <span>{range}</span>
@@ -1582,24 +1602,57 @@ const sensitivityPresets = {
   high: { soilAdvisory: 30, soilWarning: 60, soilEvacuation: 70, rainAdvisory: 101, rainTrigger: 301, rainWarning: 301, rainEvacuation: 601, tiltAdvisory: 1, tiltWarning: 2, tiltEvacuation: 5, vibrationAdvisory: 100, vibrationWarning: 300, vibrationEvacuation: 600 },
 };
 
-function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDeviceId = "" }) {
-  const defaults = { soilAdvisory: 60, soilWarning: 75, soilEvacuation: 90, rainAdvisory: 301, rainTrigger: 601, rainWarning: 601, rainEvacuation: 801, tiltAdvisory: 2, tiltWarning: 5, tiltEvacuation: 10, vibrationAdvisory: 300, vibrationWarning: 600, vibrationEvacuation: 800, sensitivity: "medium", soilSampleCount: 8, soilStabilitySeconds: 3, rainSampleCount: 4, rainStabilitySeconds: 2, tiltStabilitySeconds: 2, vibrationStabilitySeconds: 1, multiSensorCount: 2 };
+function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDeviceId = "", liveSensors = {} }) {
+  const defaults = {
+    soilAdvisory: 60,
+    soilWarning: 75,
+    soilEvacuation: 90,
+    soilDryRaw: 4095,
+    soilWetRaw: 1500,
+    rainAdvisory: 301,
+    rainTrigger: 601,
+    rainWarning: 601,
+    rainEvacuation: 801,
+    tiltAdvisory: 2,
+    tiltWarning: 5,
+    tiltEvacuation: 10,
+    vibrationAdvisory: 300,
+    vibrationWarning: 600,
+    vibrationEvacuation: 800,
+    sensitivity: "medium",
+    soilSampleCount: 8,
+    soilStabilitySeconds: 3,
+    rainSampleCount: 4,
+    rainStabilitySeconds: 2,
+    tiltStabilitySeconds: 2,
+    vibrationStabilitySeconds: 1,
+    multiSensorCount: 2,
+  };
   const [settings, setSettings] = useState(defaults);
   const [settingsDeviceId, setSettingsDeviceId] = useState(selectedDeviceId || pairedDevices[0]?.deviceId || "");
+  const [activeTab, setActiveTab] = useState("soil");
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setSettingsDeviceId((current) => selectedDeviceId || current || pairedDevices[0]?.deviceId || "");
+  }, [open, selectedDeviceId, pairedDevices]);
 
   useEffect(() => {
     if (!open || !firebaseDatabase) return undefined;
     const configPath = settingsDeviceId ? `sensorConfig/${settingsDeviceId}` : "sensorConfig";
     return onValue(dbRef(firebaseDatabase, configPath), (snapshot) => {
       const value = snapshot.val() ?? {};
+      const rainWarn = Number(value.rain?.warning ?? value.rain?.trigger ?? defaults.rainWarning);
       setSettings({
         soilAdvisory: Number(value.soil?.advisory ?? defaults.soilAdvisory),
         soilWarning: Number(value.soil?.warning ?? defaults.soilWarning),
         soilEvacuation: Number(value.soil?.evacuation ?? defaults.soilEvacuation),
+        soilDryRaw: Number(value.soil?.dryRaw ?? defaults.soilDryRaw),
+        soilWetRaw: Number(value.soil?.wetRaw ?? defaults.soilWetRaw),
         rainAdvisory: Number(value.rain?.advisory ?? defaults.rainAdvisory),
-        rainTrigger: Number(value.rain?.trigger ?? value.rain?.warning ?? defaults.rainTrigger),
-        rainWarning: Number(value.rain?.warning ?? defaults.rainWarning),
+        rainTrigger: Number(value.rain?.trigger ?? rainWarn),
+        rainWarning: rainWarn,
         rainEvacuation: Number(value.rain?.evacuation ?? defaults.rainEvacuation),
         tiltAdvisory: Number(value.tilt?.advisory ?? defaults.tiltAdvisory),
         tiltWarning: Number(value.tilt?.warning ?? defaults.tiltWarning),
@@ -1610,30 +1663,105 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
         sensitivity: value.sensitivity ?? defaults.sensitivity,
         soilSampleCount: Number(value.response?.soilSampleCount ?? defaults.soilSampleCount),
         soilStabilitySeconds: Number(value.response?.soilStabilitySeconds ?? defaults.soilStabilitySeconds),
-        rainSampleCount: Number(value.response?.rainSampleCount ?? defaults.rainSampleCount), rainStabilitySeconds: Number(value.response?.rainStabilitySeconds ?? defaults.rainStabilitySeconds), tiltStabilitySeconds: Number(value.response?.tiltStabilitySeconds ?? defaults.tiltStabilitySeconds), vibrationStabilitySeconds: Number(value.response?.vibrationStabilitySeconds ?? defaults.vibrationStabilitySeconds),
+        rainSampleCount: Number(value.response?.rainSampleCount ?? defaults.rainSampleCount),
+        rainStabilitySeconds: Number(value.response?.rainStabilitySeconds ?? defaults.rainStabilitySeconds),
+        tiltStabilitySeconds: Number(value.response?.tiltStabilitySeconds ?? defaults.tiltStabilitySeconds),
+        vibrationStabilitySeconds: Number(value.response?.vibrationStabilitySeconds ?? defaults.vibrationStabilitySeconds),
         multiSensorCount: Number(value.multiSensorCount ?? defaults.multiSensorCount),
       });
     });
   }, [open, settingsDeviceId]);
 
+  const updateField = (key, value) => {
+    setSettings((current) => {
+      const next = { ...current, [key]: value };
+      if (key === "rainWarning") next.rainTrigger = value;
+      return next;
+    });
+  };
+
+  const applyPreset = (presetKey) => {
+    const preset = sensitivityPresets[presetKey];
+    if (!preset) return;
+    setSettings((current) => ({ ...current, sensitivity: presetKey, ...preset }));
+  };
+
+  const thresholdErrors = useMemo(() => {
+    const errors = {};
+    const checkOrder = (id, label, a, w, e) => {
+      if (Number(a) > Number(w) || Number(w) > Number(e)) {
+        errors[id] = `${label}: Caution (${a}) ≤ Warning (${w}) ≤ Danger (${e}) must hold.`;
+      }
+    };
+    checkOrder("soil", "Soil Moisture", settings.soilAdvisory, settings.soilWarning, settings.soilEvacuation);
+    checkOrder("rain", "Rainfall", settings.rainAdvisory, settings.rainWarning, settings.rainEvacuation);
+    checkOrder("tilt", "Tilt", settings.tiltAdvisory, settings.tiltWarning, settings.tiltEvacuation);
+    checkOrder("vibration", "Vibration", settings.vibrationAdvisory, settings.vibrationWarning, settings.vibrationEvacuation);
+    if (Number(settings.soilDryRaw) === Number(settings.soilWetRaw)) {
+      errors.soilRaw = "Dry raw ADC and Wet raw ADC must be different values.";
+    }
+    return errors;
+  }, [settings]);
+
   const saveSettings = async () => {
-    const numericValues = ["soilAdvisory", "soilWarning", "soilEvacuation", "rainAdvisory", "rainTrigger", "rainWarning", "rainEvacuation", "tiltAdvisory", "tiltWarning", "tiltEvacuation", "vibrationAdvisory", "vibrationWarning", "vibrationEvacuation", "soilSampleCount", "soilStabilitySeconds", "rainSampleCount", "rainStabilitySeconds", "tiltStabilitySeconds", "vibrationStabilitySeconds", "multiSensorCount"].map((key) => Number(settings[key]));
-    if (numericValues.some((value) => !Number.isFinite(value))) {
-      toast.error("Unable to save sensor settings", { description: "Enter a valid number for every threshold." });
+    const numericKeys = [
+      "soilAdvisory", "soilWarning", "soilEvacuation", "soilDryRaw", "soilWetRaw",
+      "rainAdvisory", "rainWarning", "rainEvacuation",
+      "tiltAdvisory", "tiltWarning", "tiltEvacuation",
+      "vibrationAdvisory", "vibrationWarning", "vibrationEvacuation",
+      "soilSampleCount", "soilStabilitySeconds",
+      "rainSampleCount", "rainStabilitySeconds",
+      "tiltStabilitySeconds", "vibrationStabilitySeconds",
+      "multiSensorCount",
+    ];
+    if (numericKeys.some((key) => !Number.isFinite(Number(settings[key])))) {
+      toast.error("Unable to save sensor settings", { description: "Enter a valid number for every field." });
       return;
     }
-    const soilWarning = Math.max(0, Math.min(100, Number(settings.soilWarning)));
-    const rainTrigger = Math.max(0, Math.min(1023, Number(settings.rainTrigger)));
+    const firstError = Object.values(thresholdErrors)[0];
+    if (firstError) {
+      toast.error("Check threshold order", { description: firstError });
+      return;
+    }
+
+    const clamp = (val, min, max) => Math.max(min, Math.min(max, Number(val)));
+    const rainWarning = clamp(settings.rainWarning, 0, 4095);
     setSaving(true);
     try {
       await set(dbRef(firebaseDatabase, settingsDeviceId ? `sensorConfig/${settingsDeviceId}` : "sensorConfig"), {
-        soil: { advisory: Number(settings.soilAdvisory), warning: soilWarning, evacuation: Number(settings.soilEvacuation) },
-        rain: { advisory: Number(settings.rainAdvisory), trigger: rainTrigger, warning: Number(settings.rainWarning), evacuation: Number(settings.rainEvacuation) },
-        tilt: { advisory: Number(settings.tiltAdvisory), warning: Number(settings.tiltWarning), evacuation: Number(settings.tiltEvacuation) },
-        vibration: { advisory: Number(settings.vibrationAdvisory), warning: Number(settings.vibrationWarning), evacuation: Number(settings.vibrationEvacuation) },
+        soil: {
+          advisory: clamp(settings.soilAdvisory, 0, 100),
+          warning: clamp(settings.soilWarning, 0, 100),
+          evacuation: clamp(settings.soilEvacuation, 0, 100),
+          dryRaw: clamp(settings.soilDryRaw, 0, 4095),
+          wetRaw: clamp(settings.soilWetRaw, 0, 4095),
+        },
+        rain: {
+          advisory: clamp(settings.rainAdvisory, 0, 4095),
+          trigger: rainWarning,
+          warning: rainWarning,
+          evacuation: clamp(settings.rainEvacuation, 0, 4095),
+        },
+        tilt: {
+          advisory: clamp(settings.tiltAdvisory, 0, 90),
+          warning: clamp(settings.tiltWarning, 0, 90),
+          evacuation: clamp(settings.tiltEvacuation, 0, 90),
+        },
+        vibration: {
+          advisory: clamp(settings.vibrationAdvisory, 0, 4095),
+          warning: clamp(settings.vibrationWarning, 0, 4095),
+          evacuation: clamp(settings.vibrationEvacuation, 0, 4095),
+        },
         sensitivity: settings.sensitivity,
-        response: { soilSampleCount: Math.max(1, Math.min(32, Number(settings.soilSampleCount))), soilStabilitySeconds: Math.max(0, Math.min(30, Number(settings.soilStabilitySeconds))), rainSampleCount: Math.max(1, Math.min(32, Number(settings.rainSampleCount))), rainStabilitySeconds: Math.max(0, Math.min(30, Number(settings.rainStabilitySeconds))), tiltStabilitySeconds: Math.max(0, Math.min(30, Number(settings.tiltStabilitySeconds))), vibrationStabilitySeconds: Math.max(0, Math.min(30, Number(settings.vibrationStabilitySeconds))) },
-        multiSensorCount: Number(settings.multiSensorCount),
+        response: {
+          soilSampleCount: clamp(settings.soilSampleCount, 1, 32),
+          soilStabilitySeconds: clamp(settings.soilStabilitySeconds, 0, 30),
+          rainSampleCount: clamp(settings.rainSampleCount, 1, 32),
+          rainStabilitySeconds: clamp(settings.rainStabilitySeconds, 0, 30),
+          tiltStabilitySeconds: clamp(settings.tiltStabilitySeconds, 0, 30),
+          vibrationStabilitySeconds: clamp(settings.vibrationStabilitySeconds, 0, 30),
+        },
+        multiSensorCount: clamp(settings.multiSensorCount, 1, 4),
         updatedAt: Date.now(),
         updatedBy: firebaseAuth?.currentUser?.uid ?? "dashboard",
       });
@@ -1648,33 +1776,323 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
 
   if (!open) return null;
 
+  const tabs = [
+    {
+      id: "soil",
+      label: "Soil Moisture",
+      icon: Droplet,
+      unit: "%",
+      max: 100,
+      help: "Set moisture percentage thresholds and calibrate the dry/wet raw ADC endpoints.",
+      fields: [
+        { key: "soilAdvisory", label: "Caution (%)", tone: "caution" },
+        { key: "soilWarning", label: "Warning (%)", tone: "warning" },
+        { key: "soilEvacuation", label: "Danger (%)", tone: "danger" },
+      ],
+      sampleKey: "soilSampleCount",
+      delayKey: "soilStabilitySeconds",
+      liveBadge: hasNumericReading(liveSensors?.soil?.moisturePercent)
+        ? `Live: ${liveSensors.soil.moisturePercent}%${hasNumericReading(liveSensors?.soil?.rawValue) ? ` · Raw ADC: ${liveSensors.soil.rawValue}` : ""}`
+        : "No live reading",
+    },
+    {
+      id: "rain",
+      label: "Rainfall",
+      icon: CloudRain,
+      unit: "ADC",
+      max: 4095,
+      help: "Set the raw ADC values required to trigger Light, Moderate, and Heavy rainfall alerts.",
+      fields: [
+        { key: "rainAdvisory", label: "Light / Caution (ADC)", tone: "caution" },
+        { key: "rainWarning", label: "Moderate / Warning (ADC)", tone: "warning" },
+        { key: "rainEvacuation", label: "Heavy / Danger (ADC)", tone: "danger" },
+      ],
+      sampleKey: "rainSampleCount",
+      delayKey: "rainStabilitySeconds",
+      liveBadge: hasNumericReading(liveSensors?.rain?.rawValue)
+        ? `Live: ${liveSensors.rain.rawValue} ADC`
+        : "No live reading",
+    },
+    {
+      id: "tilt",
+      label: "Tilt",
+      icon: TriangleAlert,
+      unit: "°",
+      max: 90,
+      help: "Configure slope angle change thresholds and how long movement must persist.",
+      fields: [
+        { key: "tiltAdvisory", label: "Caution (°)", tone: "caution" },
+        { key: "tiltWarning", label: "Warning (°)", tone: "warning" },
+        { key: "tiltEvacuation", label: "Danger (°)", tone: "danger" },
+      ],
+      sampleKey: null,
+      delayKey: "tiltStabilitySeconds",
+      liveBadge: liveSensors?.tilt?.level ? `Live: ${liveSensors.tilt.level}` : "No live reading",
+    },
+    {
+      id: "vibration",
+      label: "Vibration",
+      icon: Activity,
+      unit: "raw",
+      max: 4095,
+      help: "Set raw vibration intensity thresholds and confirmation wait time to filter brief bumps.",
+      fields: [
+        { key: "vibrationAdvisory", label: "Caution (raw)", tone: "caution" },
+        { key: "vibrationWarning", label: "Warning (raw)", tone: "warning" },
+        { key: "vibrationEvacuation", label: "Danger (raw)", tone: "danger" },
+      ],
+      sampleKey: null,
+      delayKey: "vibrationStabilitySeconds",
+      liveBadge: liveSensors?.vibration?.level ? `Live: ${liveSensors.vibration.level}` : "No live reading",
+    },
+  ];
+
+  const currentTab = tabs.find((tab) => tab.id === activeTab) || tabs[0];
+  const TabIcon = currentTab.icon;
+  const [fCaution, fWarning, fDanger] = currentTab.fields;
+  const vCaution = Number(settings[fCaution.key]) || 0;
+  const vWarning = Number(settings[fWarning.key]) || 0;
+  const vDanger = Number(settings[fDanger.key]) || 0;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm animate-in fade-in">
-      <div className="max-h-[calc(100vh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-[#dfe7e1] bg-white p-4 shadow-2xl sm:p-6" role="dialog" aria-modal="true" aria-labelledby="sensor-settings-title">
-        <div className="flex items-center justify-between border-b border-[#edf0ed] pb-3.5">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-sm animate-in fade-in sm:p-4">
+      <div className="flex max-h-[calc(100vh-1.5rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#dfe7e1] bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="sensor-settings-title">
+        <div className="flex items-center justify-between border-b border-[#edf0ed] px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <Settings size={20} className="text-[#006b37]" />
-            <h3 id="sensor-settings-title" className="text-base font-bold text-[#111827]">Sensor Settings</h3>
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-[#eaf7ee] text-[#006b37]">
+              <Settings size={18} />
+            </span>
+            <div>
+              <h3 id="sensor-settings-title" className="text-base font-extrabold text-[#111827]">Sensor Settings & Calibration</h3>
+              <p className="text-[11px] text-[#64748b]">Adjust raw thresholds, calibration endpoints, and response timing.</p>
+            </div>
           </div>
           <button onClick={onClose} className="grid h-8 w-8 place-items-center rounded-lg text-[#64748b] hover:bg-slate-100" aria-label="Close sensor settings">
             <X size={18} />
           </button>
         </div>
 
-        <div className="mt-4 space-y-4 text-xs">
-          <label className="block text-xs font-bold text-[#475569]">Choose deployment<select value={settingsDeviceId} onChange={(event) => setSettingsDeviceId(event.target.value)} className="mt-1.5 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2.5 text-xs font-semibold text-[#1f2937] outline-none focus:border-[#006b37]"><option value="">All devices (legacy)</option>{pairedDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{`${device.assignedLocation || "Unnamed deployment"} (${device.deviceId})`}</option>)}</select><span className="mt-1 block text-[10px] font-medium text-[#64748b]">These settings will apply only to the selected ESP32.</span></label>
-          <label className="block rounded-xl border border-[#dfe7e1] bg-[#f8fbf9] p-4 text-xs font-bold text-[#475569]">How quickly should it react?<select value={settings.sensitivity} onChange={(event) => setSettings((current) => ({ ...current, sensitivity: event.target.value, ...sensitivityPresets[event.target.value] }))} className="mt-2 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2.5 text-xs font-semibold text-[#1f2937] outline-none focus:border-[#006b37]"><option value="low">Slow — ignores small changes</option><option value="medium">Normal — recommended</option><option value="high">Fast — notices small changes</option></select><span className="mt-2 block text-[10px] font-medium leading-4 text-[#64748b]">Choose Fast only when you want small changes to be noticed quickly.</span></label>
-          <div className="space-y-3">
-            {[['Soil Moisture','Measures how wet the soil is. The ESP32 averages readings, then waits before changing the dashboard value.','soilSampleCount','soilStabilitySeconds'],['Rainfall','Measures the rain sensor value. Averaging reduces short electrical spikes.','rainSampleCount','rainStabilitySeconds'],['Tilt','Measures slope movement. The warning must remain active before it is shown.','tiltStabilitySeconds',null],['Vibration','Measures ground vibration. A short event must last before it is shown.','vibrationStabilitySeconds',null]].map(([name, help, sampleKey, delayKey]) => <div key={name} className="rounded-xl border border-[#e5ebe7] bg-white p-3"><div className="text-xs font-extrabold text-[#27352f]">{name}</div><div className="mt-1 text-[10px] leading-4 text-[#64748b]">{help}</div><div className="mt-2 grid grid-cols-2 gap-2">{delayKey ? <label className="text-[10px] font-bold text-[#475569]">Readings to average<input type="number" min="1" max="32" value={settings[sampleKey]} onChange={(event) => setSettings((current) => ({ ...current, [sampleKey]: event.target.value }))} className="mt-1 w-full rounded-lg border border-[#dfe7e1] px-2 py-2 text-xs font-semibold outline-none focus:border-[#006b37]" /></label> : <span />}{<label className="text-[10px] font-bold text-[#475569]">Wait time (seconds)<input type="number" min="0" max="30" value={settings[delayKey || sampleKey]} onChange={(event) => setSettings((current) => ({ ...current, [delayKey || sampleKey]: event.target.value }))} className="mt-1 w-full rounded-lg border border-[#dfe7e1] px-2 py-2 text-xs font-semibold outline-none focus:border-[#006b37]" /></label>}</div><div className="mt-2 text-[10px] font-medium text-[#64748b]">Output: a steadier dashboard reading and a clearer status label.</div></div>)}
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block font-bold text-[#475569]">
+              Target Deployment
+              <select
+                value={settingsDeviceId}
+                onChange={(event) => setSettingsDeviceId(event.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-[#dfe7e1] bg-white px-3 py-2.5 text-xs font-semibold text-[#1f2937] outline-none focus:border-[#006b37]"
+              >
+                <option value="">All devices (default)</option>
+                {pairedDevices.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>
+                    {`${device.assignedLocation || "Unnamed deployment"} (${device.deviceId})`}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div>
+              <div className="font-bold text-[#475569]">Reaction Speed Preset</div>
+              <div className="mt-1.5 grid grid-cols-3 gap-1 rounded-xl border border-[#dfe7e1] bg-[#f8faf9] p-1">
+                {[
+                  ["low", "Slow"],
+                  ["medium", "Normal"],
+                  ["high", "Fast"],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => applyPreset(key)}
+                    className={`rounded-lg py-2 text-xs font-bold transition ${
+                      settings.sensitivity === key
+                        ? "bg-[#006b37] text-white shadow-sm"
+                        : "text-[#526057] hover:bg-white"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
-          <div className="grid grid-cols-3 gap-2">
-            {[['soilAdvisory','Soil advisory (%)'],['soilWarning','Soil warning (%)'],['soilEvacuation','Soil evacuation (%)'],['rainAdvisory','Rain advisory (ADC)'],['rainWarning','Rain warning (ADC)'],['rainEvacuation','Rain evacuation (ADC)'],['tiltAdvisory','Tilt advisory (°)'],['tiltWarning','Tilt warning (°)'],['tiltEvacuation','Tilt evacuation (°)'],['vibrationAdvisory','Vibration advisory (raw)'],['vibrationWarning','Vibration warning (raw)'],['vibrationEvacuation','Vibration evacuation (raw)']].map(([key, label]) => <label key={key} className="text-[10px] font-bold text-[#475569]">{label}<input aria-label={label} type="number" min="0" max={key.startsWith('soil') ? 100 : key.startsWith('tilt') ? 90 : 1023} value={settings[key]} onChange={(event) => setSettings((current) => ({ ...current, [key]: event.target.value }))} className="mt-1 w-full rounded-lg border border-[#dfe7e1] px-2 py-2 text-xs font-semibold text-[#1f2937] outline-none focus:border-[#006b37]" /></label>)}
+
+          <div className="flex gap-1.5 overflow-x-auto rounded-xl border border-[#dfe7e1] bg-[#f8faf9] p-1">
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const hasErr = Boolean(thresholdErrors[tab.id] || (tab.id === "soil" && thresholdErrors.soilRaw));
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-bold transition ${
+                    activeTab === tab.id
+                      ? "bg-white text-[#006b37] shadow-sm ring-1 ring-[#dfe7e1]"
+                      : "text-[#64748b] hover:text-[#1e293b]"
+                  }`}
+                >
+                  <Icon size={14} />
+                  <span>{tab.label}</span>
+                  {hasErr && <span className="h-2 w-2 rounded-full bg-[#dc2626]" />}
+                </button>
+              );
+            })}
           </div>
-          <div className="flex justify-end gap-2 border-t border-[#edf0ed] pt-4">
-            <button type="button" disabled={saving} onClick={() => setSettings(defaults)} className="mr-auto rounded-lg border border-[#dfe7e1] px-4 py-2 text-xs font-bold text-[#64748b] hover:bg-slate-50 disabled:opacity-60">Restore Defaults</button>
-            <button onClick={onClose} className="rounded-lg border border-[#dfe7e1] px-4 py-2 text-xs font-bold text-[#64748b] hover:bg-slate-50">Cancel</button>
-            <button disabled={saving} onClick={() => void saveSettings()} className="rounded-lg bg-[#006b37] px-4 py-2 text-xs font-bold text-white hover:bg-[#00522a] disabled:opacity-60">{saving ? "Saving..." : "Save Changes"}</button>
+
+          <div className="rounded-2xl border border-[#dfe7e1] bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#edf0ed] pb-3">
+              <div className="flex items-center gap-2">
+                <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#eaf7ee] text-[#006b37]">
+                  <TabIcon size={16} />
+                </span>
+                <div>
+                  <div className="text-sm font-extrabold text-[#1e293b]">{currentTab.label}</div>
+                  <div className="text-[11px] text-[#64748b]">{currentTab.help}</div>
+                </div>
+              </div>
+              <span className="rounded-full bg-[#f1f5f9] px-2.5 py-1 text-[11px] font-bold text-[#334155]">
+                {currentTab.liveBadge}
+              </span>
+            </div>
+
+            <div className="mt-4">
+              <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#64748b]">Alert Thresholds</div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {currentTab.fields.map((field) => (
+                  <label key={field.key} className="block rounded-xl border border-[#e5ebe7] bg-[#fafcfb] p-3">
+                    <span className={`block text-[11px] font-extrabold ${
+                      field.tone === "danger" ? "text-[#b42318]" : field.tone === "warning" ? "text-[#b45309]" : "text-[#a16207]"
+                    }`}>
+                      {field.label}
+                    </span>
+                    <input
+                      aria-label={field.label}
+                      type="number"
+                      min="0"
+                      max={currentTab.max}
+                      value={settings[field.key]}
+                      onChange={(event) => updateField(field.key, event.target.value)}
+                      className="mt-1.5 w-full rounded-lg border border-[#dfe7e1] bg-white px-2.5 py-2 text-sm font-bold text-[#1f2937] outline-none focus:border-[#006b37]"
+                    />
+                  </label>
+                ))}
+              </div>
+
+              <div className="mt-3 grid grid-cols-4 gap-1.5 rounded-xl bg-[#f8faf9] p-2 text-center text-[10px] font-bold">
+                <div className="rounded-lg bg-[#eaf7ee] px-2 py-1.5 text-[#15803d]">
+                  Normal<br />&lt; {vCaution} {currentTab.unit}
+                </div>
+                <div className="rounded-lg bg-[#fff8e6] px-2 py-1.5 text-[#a16207]">
+                  Caution<br />{vCaution}–{Math.max(vCaution, vWarning - 1)} {currentTab.unit}
+                </div>
+                <div className="rounded-lg bg-[#fff7ed] px-2 py-1.5 text-[#c2410c]">
+                  Warning<br />{vWarning}–{Math.max(vWarning, vDanger - 1)} {currentTab.unit}
+                </div>
+                <div className="rounded-lg bg-[#fee2e2] px-2 py-1.5 text-[#b91c1c]">
+                  Danger<br />≥ {vDanger} {currentTab.unit}
+                </div>
+              </div>
+
+              {thresholdErrors[currentTab.id] && (
+                <p className="mt-2 rounded-lg border border-[#fecaca] bg-[#fef2f2] px-3 py-2 text-[11px] font-semibold text-[#b91c1c]">
+                  {thresholdErrors[currentTab.id]}
+                </p>
+              )}
+            </div>
+
+            {activeTab === "soil" && (
+              <div className="mt-4 border-t border-[#edf0ed] pt-4">
+                <div className="mb-1 text-[11px] font-bold uppercase tracking-wider text-[#64748b]">Raw ADC Calibration (ESP32)</div>
+                <p className="mb-2.5 text-[11px] text-[#64748b]">
+                  Set the raw ADC value when the probe is completely dry (0%) vs fully submerged in water (100%).
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block text-[11px] font-bold text-[#475569]">
+                    Dry Raw Value (0% ADC)
+                    <input
+                      type="number"
+                      min="0"
+                      max="4095"
+                      value={settings.soilDryRaw}
+                      onChange={(event) => updateField("soilDryRaw", event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2 text-xs font-bold text-[#1f2937] outline-none focus:border-[#006b37]"
+                    />
+                  </label>
+                  <label className="block text-[11px] font-bold text-[#475569]">
+                    Wet Raw Value (100% ADC)
+                    <input
+                      type="number"
+                      min="0"
+                      max="4095"
+                      value={settings.soilWetRaw}
+                      onChange={(event) => updateField("soilWetRaw", event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2 text-xs font-bold text-[#1f2937] outline-none focus:border-[#006b37]"
+                    />
+                  </label>
+                </div>
+                {thresholdErrors.soilRaw && (
+                  <p className="mt-2 rounded-lg border border-[#fecaca] bg-[#fef2f2] px-3 py-2 text-[11px] font-semibold text-[#b91c1c]">
+                    {thresholdErrors.soilRaw}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="mt-4 border-t border-[#edf0ed] pt-4">
+              <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#64748b]">Signal Smoothing & Delay</div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {currentTab.sampleKey && (
+                  <label className="block text-[11px] font-bold text-[#475569]">
+                    Readings to average (1–32)
+                    <input
+                      type="number"
+                      min="1"
+                      max="32"
+                      value={settings[currentTab.sampleKey]}
+                      onChange={(event) => updateField(currentTab.sampleKey, event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2 text-xs font-bold text-[#1f2937] outline-none focus:border-[#006b37]"
+                    />
+                  </label>
+                )}
+                <label className="block text-[11px] font-bold text-[#475569]">
+                  Confirmation wait time (seconds)
+                  <input
+                    type="number"
+                    min="0"
+                    max="30"
+                    value={settings[currentTab.delayKey]}
+                    onChange={(event) => updateField(currentTab.delayKey, event.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2 text-xs font-bold text-[#1f2937] outline-none focus:border-[#006b37]"
+                  />
+                </label>
+              </div>
+            </div>
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#edf0ed] bg-[#fafcfb] px-5 py-3.5">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => setSettings(defaults)}
+            className="mr-auto rounded-lg border border-[#dfe7e1] bg-white px-3.5 py-2 text-xs font-bold text-[#64748b] hover:bg-slate-50 disabled:opacity-60"
+          >
+            Restore Defaults
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-[#dfe7e1] bg-white px-4 py-2 text-xs font-bold text-[#64748b] hover:bg-slate-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={saving || Object.keys(thresholdErrors).length > 0}
+            onClick={() => void saveSettings()}
+            className="rounded-lg bg-[#006b37] px-4 py-2 text-xs font-bold text-white hover:bg-[#00522a] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {saving ? "Saving..." : "Save Changes"}
+          </button>
         </div>
       </div>
     </div>
@@ -5272,7 +5690,7 @@ export default function Home() {
           </main>
         </div>
       </div>
-      <SensorSettingsModal open={alertSettingsOpen} onClose={() => setAlertSettingsOpen(false)} pairedDevices={pairedDevices} selectedDeviceId={selectedDeviceId} />
+      <SensorSettingsModal open={alertSettingsOpen} onClose={() => setAlertSettingsOpen(false)} pairedDevices={pairedDevices} selectedDeviceId={selectedDeviceId} liveSensors={displayedLiveSensors} />
       {logoutConfirmOpen && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-[#143a28]/35 px-4" role="presentation">
           <div
