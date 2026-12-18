@@ -170,6 +170,21 @@ const getRainLabel = (state) => ({ NORMAL: "Dry", CAUTION: "Light rain", WARNING
 const hasNumericReading = (value) =>
   value !== undefined && value !== null && value !== "" && Number.isFinite(Number(value));
 
+const getCalibratedSoilPercent = (soil = {}, thresholds = {}) => {
+  if (
+    hasNumericReading(soil.rawValue) &&
+    hasNumericReading(thresholds.soilDryRaw) &&
+    hasNumericReading(thresholds.soilWetRaw) &&
+    Number(thresholds.soilDryRaw) !== Number(thresholds.soilWetRaw)
+  ) {
+    const raw = Number(soil.rawValue);
+    const dry = Number(thresholds.soilDryRaw);
+    const wet = Number(thresholds.soilWetRaw);
+    return Math.round(Math.max(0, Math.min(100, ((raw - dry) / (wet - dry)) * 100)));
+  }
+  return hasNumericReading(soil.moisturePercent) ? Number(soil.moisturePercent) : null;
+};
+
 const formatSensorUpdateTime = (sensor = {}) => {
   const timestamp = getSensorTimestamp(sensor) || Number(sensor.lastSeenAt);
   if (!Number.isFinite(timestamp) || timestamp <= 0) return "Last update unavailable";
@@ -181,8 +196,8 @@ const buildSensorData = (liveSensors = {}, thresholds = defaultSensorThresholds)
   const rain = liveSensors.rain ?? {};
   const tilt = liveSensors.tilt ?? {};
   const vibration = liveSensors.vibration ?? {};
-  const hasSoilReading = hasNumericReading(soil.moisturePercent);
-  const soilMoisture = hasSoilReading ? Number(soil.moisturePercent) : null;
+  const soilMoisture = getCalibratedSoilPercent(soil, thresholds);
+  const hasSoilReading = soilMoisture !== null;
   const rainADC = Number(rain.rawValue ?? rain.rainRawValue ?? rain.value ?? 0);
   const soilState = hasSoilReading
     ? getThresholdState(soilMoisture, thresholds.soilAdvisory, thresholds.soilWarning, thresholds.soilEvacuation)
@@ -256,8 +271,8 @@ const buildMonitoringSensorData = (liveSensors = {}, thresholds = defaultSensorT
   const rain = liveSensors.rain ?? {};
   const tilt = liveSensors.tilt ?? {};
   const vibration = liveSensors.vibration ?? {};
-  const hasSoilReading = hasNumericReading(soil.moisturePercent);
-  const soilMoisture = hasSoilReading ? Number(soil.moisturePercent) : null;
+  const soilMoisture = getCalibratedSoilPercent(soil, thresholds);
+  const hasSoilReading = soilMoisture !== null;
   const rainADC = Number(rain.rawValue ?? rain.rainRawValue ?? rain.value ?? 0);
   const soilState = hasSoilReading
     ? getThresholdState(soilMoisture, thresholds.soilAdvisory, thresholds.soilWarning, thresholds.soilEvacuation)
@@ -1490,8 +1505,9 @@ function buildLiveAlertsFromSensors(liveSensors = {}, location = "Monitoring loc
   const rain = liveSensors.rain ?? {};
   const tilt = liveSensors.tilt ?? {};
   const vibration = liveSensors.vibration ?? {};
-  const hasSoilReading = hasNumericReading(soil.moisturePercent);
-  const soilMoisture = hasSoilReading ? Number(soil.moisturePercent) : 0;
+  const calibratedSoil = getCalibratedSoilPercent(soil, thresholds);
+  const hasSoilReading = calibratedSoil !== null;
+  const soilMoisture = hasSoilReading ? calibratedSoil : 0;
   const rainRaw = Number(rain.rawValue ?? 0);
   const rainLevel = String(rain.level ?? "DRY").toUpperCase();
   const soilTriggered = hasSoilReading && soilMoisture >= thresholds.soilWarning;
@@ -1999,43 +2015,80 @@ function SensorSettingsModal({ open, onClose, pairedDevices = [], selectedDevice
               )}
             </div>
 
-            {activeTab === "soil" && (
-              <div className="mt-4 border-t border-[#edf0ed] pt-4">
-                <div className="mb-1 text-[11px] font-bold uppercase tracking-wider text-[#64748b]">Raw ADC Calibration (ESP32)</div>
-                <p className="mb-2.5 text-[11px] text-[#64748b]">
-                  Set the raw ADC value when the probe is completely dry (0%) vs fully submerged in water (100%).
-                </p>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="block text-[11px] font-bold text-[#475569]">
-                    Dry Raw Value (0% ADC)
-                    <input
-                      type="number"
-                      min="0"
-                      max="4095"
-                      value={settings.soilDryRaw}
-                      onChange={(event) => updateField("soilDryRaw", event.target.value)}
-                      className="mt-1 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2 text-xs font-bold text-[#1f2937] outline-none focus:border-[#006b37]"
-                    />
-                  </label>
-                  <label className="block text-[11px] font-bold text-[#475569]">
-                    Wet Raw Value (100% ADC)
-                    <input
-                      type="number"
-                      min="0"
-                      max="4095"
-                      value={settings.soilWetRaw}
-                      onChange={(event) => updateField("soilWetRaw", event.target.value)}
-                      className="mt-1 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2 text-xs font-bold text-[#1f2937] outline-none focus:border-[#006b37]"
-                    />
-                  </label>
-                </div>
-                {thresholdErrors.soilRaw && (
-                  <p className="mt-2 rounded-lg border border-[#fecaca] bg-[#fef2f2] px-3 py-2 text-[11px] font-semibold text-[#b91c1c]">
-                    {thresholdErrors.soilRaw}
+            {activeTab === "soil" && (() => {
+              const liveSoilRaw = hasNumericReading(liveSensors?.soil?.rawValue) ? Number(liveSensors.soil.rawValue) : null;
+              const previewPercent = liveSoilRaw !== null
+                ? getCalibratedSoilPercent({ rawValue: liveSoilRaw }, { soilDryRaw: settings.soilDryRaw, soilWetRaw: settings.soilWetRaw })
+                : null;
+              return (
+                <div className="mt-4 border-t border-[#edf0ed] pt-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#64748b]">Raw ADC Calibration (ESP32)</div>
+                    {previewPercent !== null && (
+                      <span className="rounded-full bg-[#eaf7ee] px-2.5 py-0.5 text-[11px] font-bold text-[#087442]">
+                        Preview with live raw ({liveSoilRaw}): {previewPercent}%
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 mb-2.5 text-[11px] text-[#64748b]">
+                    Capacitive soil sensors output a higher ADC when dry and lower ADC when wet. Place the probe in air or water and click Set from live.
                   </p>
-                )}
-              </div>
-            )}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-xl border border-[#e5ebe7] bg-[#fafcfb] p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="soil-dry-raw" className="text-[11px] font-bold text-[#475569]">Dry Raw Value (0% ADC)</label>
+                        {liveSoilRaw !== null && (
+                          <button
+                            type="button"
+                            onClick={() => updateField("soilDryRaw", liveSoilRaw)}
+                            className="rounded-md bg-[#eaf7ee] px-2 py-0.5 text-[10px] font-bold text-[#087442] hover:bg-[#d7f0df]"
+                          >
+                            Set from live ({liveSoilRaw})
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        id="soil-dry-raw"
+                        type="number"
+                        min="0"
+                        max="4095"
+                        value={settings.soilDryRaw}
+                        onChange={(event) => updateField("soilDryRaw", event.target.value)}
+                        className="mt-1.5 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2 text-xs font-bold text-[#1f2937] outline-none focus:border-[#006b37]"
+                      />
+                    </div>
+                    <div className="rounded-xl border border-[#e5ebe7] bg-[#fafcfb] p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="soil-wet-raw" className="text-[11px] font-bold text-[#475569]">Wet Raw Value (100% ADC)</label>
+                        {liveSoilRaw !== null && (
+                          <button
+                            type="button"
+                            onClick={() => updateField("soilWetRaw", liveSoilRaw)}
+                            className="rounded-md bg-[#eaf7ee] px-2 py-0.5 text-[10px] font-bold text-[#087442] hover:bg-[#d7f0df]"
+                          >
+                            Set from live ({liveSoilRaw})
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        id="soil-wet-raw"
+                        type="number"
+                        min="0"
+                        max="4095"
+                        value={settings.soilWetRaw}
+                        onChange={(event) => updateField("soilWetRaw", event.target.value)}
+                        className="mt-1.5 w-full rounded-lg border border-[#dfe7e1] bg-white px-3 py-2 text-xs font-bold text-[#1f2937] outline-none focus:border-[#006b37]"
+                      />
+                    </div>
+                  </div>
+                  {thresholdErrors.soilRaw && (
+                    <p className="mt-2 rounded-lg border border-[#fecaca] bg-[#fef2f2] px-3 py-2 text-[11px] font-semibold text-[#b91c1c]">
+                      {thresholdErrors.soilRaw}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
 
             <div className="mt-4 border-t border-[#edf0ed] pt-4">
               <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#64748b]">Signal Smoothing & Delay</div>
@@ -2104,8 +2157,9 @@ const buildReadableLiveAlerts = (liveSensors = {}, location = "Monitoring locati
   const rain = liveSensors.rain ?? {};
   const tilt = liveSensors.tilt ?? {};
   const vibration = liveSensors.vibration ?? {};
-  const hasSoilReading = hasNumericReading(soil.moisturePercent);
-  const soilMoisture = hasSoilReading ? Number(soil.moisturePercent) : 0;
+  const calibratedSoil = getCalibratedSoilPercent(soil, thresholds);
+  const hasSoilReading = calibratedSoil !== null;
+  const soilMoisture = hasSoilReading ? calibratedSoil : 0;
   const rainValue = Number(rain.rawValue ?? 0);
   const tiltDetected = getDetectionState(tilt, ["tiltDetected", "detected", "value", "level", "status"]);
   const vibrationDetected = getDetectionState(vibration, ["vibrationDetected", "detected", "value", "level", "status"]);
@@ -5064,6 +5118,8 @@ export default function Home() {
       const value = snapshot.val() ?? {};
       setSensorThresholds({
         soilAdvisory: Number(value.soil?.advisory ?? defaultSensorThresholds.soilAdvisory), soilWarning: Number(value.soil?.warning ?? defaultSensorThresholds.soilWarning), soilEvacuation: Number(value.soil?.evacuation ?? defaultSensorThresholds.soilEvacuation),
+        soilDryRaw: hasNumericReading(value.soil?.dryRaw) ? Number(value.soil.dryRaw) : undefined,
+        soilWetRaw: hasNumericReading(value.soil?.wetRaw) ? Number(value.soil.wetRaw) : undefined,
         rainAdvisory: Number(value.rain?.advisory ?? defaultSensorThresholds.rainAdvisory), rainTrigger: Number(value.rain?.trigger ?? value.rain?.warning ?? defaultSensorThresholds.rainTrigger), rainEvacuation: Number(value.rain?.evacuation ?? defaultSensorThresholds.rainEvacuation),
         tiltAdvisory: Number(value.tilt?.advisory ?? defaultSensorThresholds.tiltAdvisory), tiltWarning: Number(value.tilt?.warning ?? defaultSensorThresholds.tiltWarning), tiltEvacuation: Number(value.tilt?.evacuation ?? defaultSensorThresholds.tiltEvacuation),
         vibrationAdvisory: Number(value.vibration?.advisory ?? defaultSensorThresholds.vibrationAdvisory), vibrationWarning: Number(value.vibration?.warning ?? defaultSensorThresholds.vibrationWarning), vibrationEvacuation: Number(value.vibration?.evacuation ?? defaultSensorThresholds.vibrationEvacuation),
@@ -5220,19 +5276,20 @@ export default function Home() {
       setLiveSensors(nextSensors);
 
       const liveEntriesToAppend = {};
+      const liveSoilPct = getCalibratedSoilPercent(nextSensors.soil, sensorThresholds);
       if (
         Object.keys(nextSensors.soil).length > 0 &&
-        hasNumericReading(nextSensors.soil.moisturePercent) &&
-        Number(nextSensors.soil.moisturePercent) >= sensorThresholds.soilAdvisory
+        liveSoilPct !== null &&
+        liveSoilPct >= sensorThresholds.soilAdvisory
       ) {
         const ts = nextSensors.soil.updatedAt || Date.now();
-        const sig = `${selectedDeviceId}|${nextSensors.soil.moisturePercent}|${ts}`;
+        const sig = `${selectedDeviceId}|${liveSoilPct}|${ts}`;
         if (lastLiveHistorySignatureRef.current.soil !== sig) {
           lastLiveHistorySignatureRef.current.soil = sig;
           liveEntriesToAppend.soil = {
             deviceId: selectedDeviceId,
             timestamp: ts,
-            moisturePercent: Number(nextSensors.soil.moisturePercent),
+            moisturePercent: liveSoilPct,
             level: nextSensors.soil.level,
           };
         }
@@ -5286,7 +5343,8 @@ export default function Home() {
         }));
       }
 
-      const soilTriggered = Object.keys(nextSensors.soil).length > 0 && hasNumericReading(nextSensors.soil.moisturePercent) && Number(nextSensors.soil.moisturePercent) >= sensorThresholds.soilWarning;
+      const calibratedSoilPercent = getCalibratedSoilPercent(nextSensors.soil, sensorThresholds);
+      const soilTriggered = Object.keys(nextSensors.soil).length > 0 && calibratedSoilPercent !== null && calibratedSoilPercent >= sensorThresholds.soilWarning;
       const rainTriggered = Object.keys(nextSensors.rain).length > 0 && (Number(nextSensors.rain.rawValue) >= sensorThresholds.rainAdvisory || String(nextSensors.rain.level).toLowerCase() !== "dry");
       const tiltTriggered = Boolean(nextSensors.tilt.tiltDetected);
       const vibrationTriggered = Boolean(nextSensors.vibration.vibrationDetected);
@@ -5295,7 +5353,7 @@ export default function Home() {
 
       const alertMessage = [];
       if (soilTriggered) {
-        alertMessage.push(`Soil moisture alert: ${nextSensors.soil.moisturePercent}%`);
+        alertMessage.push(`Soil moisture alert: ${calibratedSoilPercent}%`);
       }
       if (rainTriggered) {
         alertMessage.push(`Rain sensor detected: ${nextSensors.rain.rawValue} ADC`);
