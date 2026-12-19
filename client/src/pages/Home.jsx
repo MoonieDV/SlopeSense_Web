@@ -5401,14 +5401,9 @@ export default function Home() {
   const [dashboardIncidentReports, setDashboardIncidentReports] = useState([]);
   const [highlightedReportId, setHighlightedReportId] = useState(null);
   const [userMap, setUserMap] = useState({});
-  const [notifications, setNotifications] = useState(() => {
-    try {
-      const saved = localStorage.getItem("slopesense-app-notifications");
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  // Do not hydrate notifications from a shared browser key: that can leak one
+  // administrator's device alerts into the next account that signs in.
+  const [notifications, setNotifications] = useState([]);
   const [notificationPanelOpen, setNotificationPanelOpen] = useState(false);
   const getStoredLastSensorAlert = () => {
     try {
@@ -5424,6 +5419,10 @@ export default function Home() {
   useEffect(() => {
     if (!firebaseDatabase || !authUser?.uid) {
       setHasPairedDevice(false);
+      setPairedDevices([]);
+      setSelectedDeviceId("");
+      setLiveSensors({});
+      setLiveNotificationCount(0);
       return undefined;
     }
 
@@ -5433,7 +5432,7 @@ export default function Home() {
       setPairedDevices(nextPairedDevices);
       setHasPairedDevice(nextPairedDevices.length > 0);
       setSelectedDeviceId((previous) => nextPairedDevices.some((device) => device.deviceId === previous) ? previous : (nextPairedDevices[0]?.deviceId || ""));
-    }, () => { setPairedDevices([]); setHasPairedDevice(false); });
+    }, () => { setPairedDevices([]); setHasPairedDevice(false); setSelectedDeviceId(""); setLiveSensors({}); setLiveNotificationCount(0); });
   }, [authUser]);
 
   useEffect(() => {
