@@ -4681,6 +4681,7 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
                     type="button"
                     onClick={() => handleTogglePreference(key)}
                     aria-label={`Toggle ${name}`}
+                    aria-pressed={Boolean(preferences[key])}
                     className={`relative h-5 w-10 shrink-0 cursor-pointer rounded-full transition ${preferences[key] ? "bg-[#087442]" : "bg-[#cbd5e1]"}`}
                   >
                     <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all shadow-sm ${preferences[key] ? "right-0.5" : "left-0.5"}`} />
@@ -5707,7 +5708,7 @@ export default function Home() {
         alertMessage.push("Vibration sensor detected movement");
       }
 
-      if (alertMessage.length > 0) {
+      if (alertMessage.length > 0 && preferences.systemAlerts) {
         const message = alertMessage.join(" • ");
         if (!sensorAlertActiveRef.current) {
           sensorAlertActiveRef.current = true;
@@ -5740,7 +5741,7 @@ export default function Home() {
     });
 
     return () => unsubscribe();
-  }, [addNotification, authUser, selectedDeviceId, pairedDevices, sensorThresholds]);
+  }, [addNotification, authUser, selectedDeviceId, pairedDevices, sensorThresholds, preferences.systemAlerts]);
 
   useEffect(() => {
     if (!firebaseDatabase || !authUser) return undefined;
@@ -5795,7 +5796,7 @@ export default function Home() {
       }));
       const newReportIds = reportIds.filter((id) => !previousIncidentIdsRef.current.has(id));
 
-      if (previousIncidentIdsRef.current.size > 0 && newReportIds.length > 0) {
+      if (preferences.incidentUpdates && previousIncidentIdsRef.current.size > 0 && newReportIds.length > 0) {
         const title = newReportIds.length > 1 ? "New incident reports" : "New incident report";
 
         newReportIds.forEach((reportId) => {
@@ -5813,7 +5814,7 @@ export default function Home() {
     });
 
     return () => unsubscribe();
-  }, [addNotification, userMap, authUser]);
+  }, [addNotification, userMap, authUser, preferences.incidentUpdates]);
 
   if (!authReady && page !== "reset-password") return <div className="grid min-h-screen place-items-center bg-white text-sm font-semibold text-[#006b37]">Loading secure session…</div>;
   if (authUser && !isAdmin && page !== "login" && page !== "forgot-password" && page !== "reset-password") return <div className="grid min-h-screen place-items-center bg-[#f6fbf7] p-6 text-center"><div className="max-w-md rounded-2xl bg-white p-8 shadow-sm"><h1 className="text-xl font-extrabold text-[#27352f]">Administrator access required</h1><p className="mt-2 text-sm text-[#64748b]">This web dashboard is restricted to authorized SlopeSense administrators.</p><button className="mt-5 rounded-lg bg-[#087442] px-4 py-2 text-sm font-bold text-white" onClick={() => signOut(firebaseAuth)}>Sign out</button></div></div>;
