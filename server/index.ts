@@ -73,6 +73,43 @@ export async function createApp() {
     return decoded;
   };
 
+  app.post("/api/admins", async (req, res) => {
+    try {
+      const creator = await requireAdmin(req);
+      const email = String(req.body?.email || "").trim().toLowerCase();
+      const password = String(req.body?.password || "");
+      const fullName = String(req.body?.fullName || "").trim();
+      const phone = String(req.body?.phone || "").trim();
+      if (!email || !password || password.length < 6 || !fullName) {
+        return res.status(400).json({ error: "Full name, email, and a password of at least 6 characters are required." });
+      }
+      const user = await adminAuth.createUser({ email, password, displayName: fullName });
+      await adminDatabase.ref(`users/${user.uid}`).set({
+        uid: user.uid, email, fullName, phone, role: "administrator", admin: true,
+        memberSince: Date.now(), createdBy: creator.uid,
+      });
+      return res.status(201).json({ uid: user.uid, email });
+    } catch (error) {
+      const status = (error as { status?: number }).status ?? 500;
+      return res.status(status).json({ error: status === 403 ? "Administrator access is required." : (error as { message?: string }).message || "Unable to create administrator." });
+    }
+  });
+
+  app.post("/api/admins/bootstrap", async (req, res) => {
+    try {
+      const profiles = (await adminDatabase.ref("users").get()).val() ?? {};
+      const hasAdmin = Object.values(profiles).some((profile: any) => profile?.admin === true || ["admin", "administrator", "bdrrmc"].includes(String(profile?.role || "").toLowerCase()));
+      if (hasAdmin) return res.status(409).json({ error: "An administrator already exists. Ask an existing administrator to create your account." });
+      const email = String(req.body?.email || "").trim().toLowerCase();
+      const password = String(req.body?.password || "");
+      const fullName = String(req.body?.fullName || "").trim();
+      if (!email || !fullName || password.length < 6) return res.status(400).json({ error: "Full name, email, and a password of at least 6 characters are required." });
+      const user = await adminAuth.createUser({ email, password, displayName: fullName });
+      await adminDatabase.ref(`users/${user.uid}`).set({ uid: user.uid, email, fullName, phone: String(req.body?.phone || "").trim(), role: "administrator", admin: true, memberSince: Date.now() });
+      return res.status(201).json({ email });
+    } catch (error) { return res.status(500).json({ error: (error as { message?: string }).message || "Unable to create administrator." }); }
+  });
+
   app.get("/api/devices", async (req, res) => {
     try { await requireAdmin(req); res.json((await adminDatabase.ref("monitoringDevices").get()).val() ?? {}); }
     catch (error) { res.status((error as { status?: number }).status ?? 401).json({ error: "Unable to load monitoring devices." }); }

@@ -4231,6 +4231,9 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingPreferences, setSavingPreferences] = useState(false);
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [adminForm, setAdminForm] = useState({ fullName: "", email: "", phone: "", password: "" });
+  const [creatingAdmin, setCreatingAdmin] = useState(false);
   const [passwordForm, setPasswordForm] = useState({
     currentPassword: "",
     newPassword: "",
@@ -4242,6 +4245,28 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
     currentUser?.metadata?.lastSignInTime && [formatAccountDate(currentUser.metadata.lastSignInTime), "Login", "Successful login"],
     profile.updatedAt && [formatAccountDate(profile.updatedAt), "Updated Profile", "Profile information updated"],
   ].filter(Boolean);
+
+  const handleCreateAdmin = async (event) => {
+    event.preventDefault();
+    setCreatingAdmin(true);
+    try {
+      const token = await firebaseAuth.currentUser?.getIdToken();
+      const response = await fetch("/api/admins", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify(adminForm),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Unable to create administrator.");
+      toast.success("Administrator created", { description: `${adminForm.email} can now sign in.` });
+      setAdminForm({ fullName: "", email: "", phone: "", password: "" });
+      setAdminModalOpen(false);
+    } catch (error) {
+      toast.error("Unable to create administrator", { description: error.message });
+    } finally {
+      setCreatingAdmin(false);
+    }
+  };
 
   useEffect(() => {
     if (!isEditing) return undefined;
@@ -4482,6 +4507,7 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
           >
             {isEditing ? "Cancel" : "Edit Profile"}
           </button>
+          <button type="button" onClick={() => setAdminModalOpen(true)} className="absolute right-0 top-11 rounded-lg bg-[#087442] px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#065e35] transition">Create Admin</button>
           <dl className="grid grid-cols-[130px_1fr] gap-x-4 gap-y-2.5 pr-28 text-xs">
             <dt className="font-medium text-[#64748b]">Account ID</dt>
             <dd className="font-bold text-[#1e293b]">{accountId}</dd>
@@ -4500,6 +4526,18 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
           </dl>
         </div>
       </section>
+
+      {adminModalOpen && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-[#143a28]/35 px-4">
+          <form onSubmit={handleCreateAdmin} className="w-full max-w-md rounded-xl border border-[#dfe7e1] bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-3"><div><h2 className="text-lg font-extrabold text-[#1e293b]">Create Administrator</h2><p className="mt-1 text-xs text-[#64748b]">Only existing administrators can create accounts.</p></div><button type="button" onClick={() => setAdminModalOpen(false)} className="rounded-lg border px-2 py-1 text-xs font-bold">Close</button></div>
+            <div className="mt-5 space-y-3">
+              {[["fullName", "Full name", "text"], ["email", "Email address", "email"], ["phone", "Phone number", "tel"], ["password", "Temporary password", "password"]].map(([key, label, type]) => <label key={key} className="block text-xs font-bold text-[#334155]">{label}<input required={key !== "phone"} type={type} value={adminForm[key]} onChange={(event) => setAdminForm((current) => ({ ...current, [key]: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm font-normal outline-none focus:border-[#087442]" /></label>)}
+            </div>
+            <button disabled={creatingAdmin} className="mt-5 w-full rounded-lg bg-[#087442] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-60">{creatingAdmin ? "Creating..." : "Create Administrator"}</button>
+          </form>
+        </div>
+      )}
 
       {isEditing && (
         <form
@@ -5043,7 +5081,16 @@ function ForgotPassword({ onBack }) {
   );
 }
 
-function Login({ onEnter, onForgotPassword }) {
+function AdminBootstrap({ onBack }) {
+  const [superAdmin, setSuperAdmin] = useState({ email: "", password: "" });
+  const [form, setForm] = useState({ fullName: "", email: "", phone: "", password: "" });
+  const [verified, setVerified] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const submit = async (event) => { event.preventDefault(); setBusy(true); try { if (!verified) { await signInWithEmailAndPassword(firebaseAuth, superAdmin.email.trim(), superAdmin.password); setVerified(true); toast.success("Super admin verified", { description: "Enter the new administrator details." }); return; } const token = await firebaseAuth.currentUser?.getIdToken(); const response = await fetch("/api/admins", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(form) }); const result = await response.json(); if (!response.ok) throw new Error(result.error || "Unable to create administrator."); toast.success("Administrator account created", { description: "The new admin can now sign in." }); onBack(); } catch (error) { toast.error(verified ? "Unable to create account" : "Super admin login failed", { description: error.message }); } finally { setBusy(false); } };
+  return <main className="login-reference-scene grid min-h-screen place-items-center bg-white px-6"><form onSubmit={submit} className="w-full max-w-md rounded-2xl border border-[#dfe7e1] bg-white p-8 shadow-xl"><Logo stacked /><h1 className="mt-8 text-2xl font-extrabold text-[#006b37]">{verified ? "Create Admin Account" : "Super Admin Access"}</h1><p className="mt-2 text-sm text-[#64748b]">{verified ? "Enter the account details for the new administrator." : "Sign in as super admin to create an administrator account."}</p><div className="mt-6 space-y-3">{!verified && <>{[["email", "Super admin email", "email"], ["password", "Super admin password", "password"]].map(([key, label, type]) => <label key={key} className="block text-xs font-bold text-[#334155]">{label}<input required type={type} value={superAdmin[key]} onChange={(event) => setSuperAdmin((current) => ({ ...current, [key]: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm outline-none focus:border-[#087442]" /></label>)}</>}{verified && [["fullName", "Full name", "text"], ["email", "Email address", "email"], ["phone", "Phone number", "tel"], ["password", "Temporary password", "password"]].map(([key, label, type]) => <label key={key} className="block text-xs font-bold text-[#334155]">{label}<input required={key !== "phone"} type={type} value={form[key]} onChange={(event) => setForm((current) => ({ ...current, [key]: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm outline-none focus:border-[#087442]" /></label>)}</div><button disabled={busy} className="mt-5 w-full rounded-lg bg-[#087442] px-4 py-3 text-sm font-bold text-white disabled:opacity-60">{busy ? "Please wait..." : verified ? "Create Admin Account" : "Continue"}</button><button type="button" onClick={onBack} className="mt-3 w-full text-sm font-bold text-[#087442]">Back to login</button></form></main>;
+}
+
+function Login({ onEnter, onForgotPassword, onCreateAccount }) {
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState(() => localStorage.getItem("slopesense-remember-email") || "");
   const [password, setPassword] = useState(() => localStorage.getItem("slopesense-remember-password") || "");
@@ -5128,6 +5175,7 @@ function Login({ onEnter, onForgotPassword }) {
             <p className="mt-2 text-center text-sm font-medium text-[#64748b]">
               Sign in to your BDRRMC account
             </p>
+            <button type="button" onClick={onCreateAccount} className="mt-3 block w-full text-center text-xs font-bold text-[#087442] hover:underline">No Admin Account? Create One</button>
 
             <div className="mt-8 space-y-5">
               <label className="block text-sm font-bold text-[#1e293b]">
@@ -5253,7 +5301,7 @@ export default function Home() {
       setAuthReady(true);
       setPage((currentPage) => {
         if (user) return currentPage === "login" || currentPage === "forgot-password" ? "dashboard" : currentPage;
-        return currentPage === "reset-password" ? currentPage : "login";
+        return currentPage === "reset-password" || currentPage === "create-admin" ? currentPage : "login";
       });
     });
   }, []);
@@ -5743,7 +5791,8 @@ export default function Home() {
   if (!authReady && page !== "reset-password") return <div className="grid min-h-screen place-items-center bg-white text-sm font-semibold text-[#006b37]">Loading secure session…</div>;
   if (authUser && !isAdmin && page !== "login" && page !== "forgot-password" && page !== "reset-password") return <div className="grid min-h-screen place-items-center bg-[#f6fbf7] p-6 text-center"><div className="max-w-md rounded-2xl bg-white p-8 shadow-sm"><h1 className="text-xl font-extrabold text-[#27352f]">Administrator access required</h1><p className="mt-2 text-sm text-[#64748b]">This web dashboard is restricted to authorized SlopeSense administrators.</p><button className="mt-5 rounded-lg bg-[#087442] px-4 py-2 text-sm font-bold text-white" onClick={() => signOut(firebaseAuth)}>Sign out</button></div></div>;
   if (page === "reset-password") return <ResetPasswordAction onBackToLogin={() => { window.history.replaceState({}, "", "/"); setPage("login"); }} />;
-  if (page === "login") return <Login onEnter={() => { localStorage.removeItem("slopesense-explicit-logout"); setPage("dashboard"); }} onForgotPassword={() => setPage("forgot-password")} />;
+  if (page === "login") return <Login onEnter={() => { localStorage.removeItem("slopesense-explicit-logout"); setPage("dashboard"); }} onForgotPassword={() => setPage("forgot-password")} onCreateAccount={() => setPage("create-admin")} />;
+  if (page === "create-admin") return <AdminBootstrap onBack={() => setPage("login")} />;
   if (page === "forgot-password") return <ForgotPassword onBack={() => setPage("login")} />;
   const [title, subtitle] = pageMeta[page];
   const displayedLiveSensors = hasPairedDevice ? liveSensors : {};
