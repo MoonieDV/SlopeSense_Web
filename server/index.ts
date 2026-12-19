@@ -95,6 +95,22 @@ export async function createApp() {
     }
   });
 
+  app.post("/api/admin-requests", async (req, res) => {
+    try {
+      const email = String(req.body?.email || "").trim().toLowerCase();
+      const fullName = String(req.body?.fullName || "").trim();
+      if (!email || !fullName) return res.status(400).json({ error: "Full name and email are required." });
+      const request = { email, fullName, status: "pending", requestedAt: Date.now() };
+      const created = await adminDatabase.ref("adminRequests").push(request);
+      return res.status(201).json({ id: created.key });
+    } catch { return res.status(500).json({ error: "Unable to submit the administrator request." }); }
+  });
+
+  app.get("/api/admin-requests", async (req, res) => {
+    try { await requireAdmin(req); return res.json((await adminDatabase.ref("adminRequests").get()).val() ?? {}); }
+    catch (error) { return res.status((error as { status?: number }).status ?? 401).json({ error: "Unable to load administrator requests." }); }
+  });
+
   app.get("/api/admins", async (req, res) => {
     try {
       await requireAdmin(req);
