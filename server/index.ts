@@ -8,6 +8,7 @@ import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { getAuth as getAdminAuth } from "firebase-admin/auth";
 import { getDatabase } from "firebase-admin/database";
 import { createClient } from "@supabase/supabase-js";
+import nodemailer from "nodemailer";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -42,6 +43,10 @@ export async function createApp() {
   const adminDatabase = getDatabase(adminApp);
   const supabase = createClient(process.env.VITE_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
   const bucket = process.env.SUPABASE_BUCKET || "incident-images";
+  const adminVerificationCodes = new Map<string, { hash: string; expiresAt: number; attempts: number }>();
+  const mailTransport = process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASSWORD
+    ? nodemailer.createTransport({ host: process.env.SMTP_HOST, port: Number(process.env.SMTP_PORT || 587), secure: Number(process.env.SMTP_PORT || 587) === 465, auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD } })
+    : null;
 
   app.post("/api/devices/announce", async (req, res) => {
     try {
@@ -72,6 +77,37 @@ export async function createApp() {
     }
     return decoded;
   };
+
+  app.post("/api/admin-verification/send", async (req, res) => {
+    try {
+      const decoded = await requireAdmin(req);
+      const profile = (await adminDatabase.ref(`users/${decoded.uid}`).get()).val() ?? {};
+      if (String(profile.role || "").toLowerCase().replace(/[\s_-]/g, "") !== "superadmin") return res.status(403).json({ error: "Super admin access is required." });
+      const email = String(req.body?.email || "").trim().toLowerCase();
+      if (!/^[^\s@]+@gmail\.com$/.test(email)) return res.status(400).json({ error: "Enter a valid Gmail address." });
+      if (!mailTransport) return res.status(503).json({ error: "SMTP email service is not configured." });
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+      adminVerificationCodes.set(email, { hash: crypto.createHash("sha256").update(code).digest("hex"), expiresAt: Date.now() + 5 * 60 * 1000, attempts: 0 });
+      await mailTransport.sendMail({ from: process.env.EMAIL_FROM || process.env.SMTP_USER, to: email, subject: "SlopeSense administrator verification code", text: `Your SlopeSense administrator verification code is ${code}. It expires in 5 minutes.` });
+      return res.json({ ok: true, expiresInSeconds: 300 });
+    } catch (error) { return res.status(500).json({ error: (error as { message?: string }).message || "Unable to send verification code." }); }
+  });
+
+  app.post("/api/admin-verification/verify", async (req, res) => {
+    try {
+      const decoded = await requireAdmin(req);
+      const profile = (await adminDatabase.ref(`users/${decoded.uid}`).get()).val() ?? {};
+      if (String(profile.role || "").toLowerCase().replace(/[\s_-]/g, "") !== "superadmin") return res.status(403).json({ error: "Super admin access is required." });
+      const email = String(req.body?.email || "").trim().toLowerCase();
+      const code = String(req.body?.code || "").trim();
+      const entry = adminVerificationCodes.get(email);
+      if (!entry || Date.now() > entry.expiresAt || entry.attempts >= 5) return res.status(400).json({ error: "The verification code is invalid or expired." });
+      entry.attempts += 1;
+      if (crypto.createHash("sha256").update(code).digest("hex") !== entry.hash) return res.status(400).json({ error: "The verification code is invalid or expired." });
+      adminVerificationCodes.delete(email);
+      return res.json({ ok: true });
+    } catch (error) { return res.status(500).json({ error: "Unable to verify the code." }); }
+  });
 
   app.post("/api/admins", async (req, res) => {
     try {
