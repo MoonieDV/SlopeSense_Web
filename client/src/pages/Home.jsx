@@ -5175,7 +5175,6 @@ function Login({ onEnter, onForgotPassword, onCreateAccount }) {
             <p className="mt-2 text-center text-sm font-medium text-[#64748b]">
               Sign in to your BDRRMC account
             </p>
-            <button type="button" onClick={onCreateAccount} className="mt-3 block w-full text-center text-xs font-bold text-[#087442] hover:underline">No Admin Account? Create One</button>
 
             <div className="mt-8 space-y-5">
               <label className="block text-sm font-bold text-[#1e293b]">
@@ -5239,6 +5238,7 @@ function Login({ onEnter, onForgotPassword, onCreateAccount }) {
                 <LogIn size={19} />
                 {isSubmitting ? "Signing in..." : "Log In"}
               </button>
+              <button type="button" onClick={onCreateAccount} className="mt-3 block w-full text-center text-xs font-bold text-[#087442] hover:underline">No Admin Account? Create One</button>
             </div>
 
             <div className="mt-7 flex items-center gap-4 text-xs font-medium text-[#94a3b8]">
