@@ -2795,7 +2795,7 @@ function IncidentReportsPage({ highlightedReportId, setHighlightedReportId }) {
   );
 }
 
-function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }) {
+function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen, currentUser }) {
   const [announcements, setAnnouncements] = useState([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("All Status");
@@ -2932,6 +2932,7 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
     const unsubscribe = onValue(announcementsRef, (snapshot) => {
       const value = snapshot.val() ?? {};
       const rows = Object.entries(value)
+        .filter(([, item]) => item?.createdByUid === currentUser?.uid)
         .map(([id, item]) => {
           const rawDesc = item?.description || item?.message || "";
           const plainDesc = stripRichTextToPlainText(rawDesc);
@@ -2946,6 +2947,8 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
             scheduledAt: item?.scheduledAt || null,
             publishedAt: item?.publishedAt || null,
             createdAt: Number(item?.createdAt || Date.now()),
+            createdByUid: item?.createdByUid || null,
+            createdByEmail: item?.createdByEmail || null,
           };
         })
         .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
@@ -2954,7 +2957,7 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [currentUser?.uid, stripRichTextToPlainText]);
 
   useEffect(() => {
     if (!firebaseDatabase || announcements.length === 0) return;
@@ -3124,6 +3127,8 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
         createdAt: Number(announcement.createdAt || Date.now()),
         publishedAt: announcement.publishedAt ?? null,
         scheduledAt: announcement.scheduledAt ?? null,
+        createdByUid: announcement.createdByUid || currentUser?.uid || null,
+        createdByEmail: announcement.createdByEmail || currentUser?.email || null,
         archivedAt: Date.now(),
       };
 
@@ -3139,7 +3144,7 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
         description: error?.message || "Please try again.",
       });
     }
-  }, []);
+  }, [currentUser?.email, currentUser?.uid]);
 
   const handleRestoreAnnouncement = useCallback(async (announcement) => {
     if (!announcement || !firebaseDatabase) {
@@ -3158,6 +3163,8 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
         createdAt: Number(announcement.createdAt || Date.now()),
         publishedAt: nextStatus === "Published" ? Number(announcement.publishedAt || Date.now()) : null,
         scheduledAt: nextStatus === "Scheduled" ? Number(announcement.scheduledAt || Date.now()) : null,
+        createdByUid: announcement.createdByUid || currentUser?.uid || null,
+        createdByEmail: announcement.createdByEmail || currentUser?.email || null,
         archivedAt: null,
       };
 
@@ -3173,7 +3180,7 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
         description: error?.message || "Please try again.",
       });
     }
-  }, []);
+  }, [currentUser?.email, currentUser?.uid]);
 
   const normalizePastedAnnouncementText = useCallback((rawText = "") => {
     if (!rawText) return "";
@@ -3385,6 +3392,8 @@ function SafeAnnouncementsPage({ announcementFormOpen, setAnnouncementFormOpen }
         createdAt: timestamp,
         publishedAt: form.status === "Published" ? timestamp : null,
         scheduledAt: scheduledValue,
+        createdByUid: firebaseAuth.currentUser?.uid || null,
+        createdByEmail: firebaseAuth.currentUser?.email || null,
       });
 
       toast.success("Announcement published", {
@@ -5090,12 +5099,13 @@ function AdminRequest({ onBack }) {
 
 function AdminBootstrap({ onBack, onForgotPassword }) {
   const [superAdmin, setSuperAdmin] = useState({ email: "", password: "" });
-  const [form, setForm] = useState({ firstName: "", middleName: "", lastName: "", fullName: "", email: "", phone: "", password: "" });
+  const [form, setForm] = useState({ firstName: "", lastName: "", email: "", phone: "", password: "" });
   const [admins, setAdmins] = useState([]);
   const [requests] = useState([]);
   const [temporaryPassword, setTemporaryPassword] = useState("");
   const [verified, setVerified] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   useEffect(() => {
     if (firebaseAuth.currentUser) {
       setVerified(true);
@@ -5103,9 +5113,9 @@ function AdminBootstrap({ onBack, onForgotPassword }) {
     }
   }, []);
   const loadAdmins = async () => { const usersSnapshot = await get(dbRef(firebaseDatabase, "users")); const users = usersSnapshot.val() ?? {}; setAdmins(Object.entries(users).filter(([, profile]) => profile?.admin === true || ["admin", "administrator", "bdrrmc", "superadmin"].includes(String(profile?.role || "").toLowerCase())).map(([uid, profile]) => ({ uid, ...profile }))); };
-  const submit = async (event) => { event.preventDefault(); setBusy(true); try { if (!verified) { await signInWithEmailAndPassword(firebaseAuth, superAdmin.email.trim(), superAdmin.password); setVerified(true); await loadAdmins(); toast.success("Super admin verified"); return; } const password = form.password || crypto.randomUUID().replace(/-/g, "").slice(0, 12) + "A1!"; const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${firebaseApp.options.apiKey}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: form.email.trim().toLowerCase(), password, returnSecureToken: false }) }); const result = await response.json(); if (!response.ok) throw new Error(result.error?.message || "Unable to create administrator."); const fullName = [form.firstName, form.middleName, form.lastName].map((value) => value.trim()).filter(Boolean).join(" "); await set(dbRef(firebaseDatabase, `users/${result.localId}`), { uid: result.localId, email: form.email.trim().toLowerCase(), fullName, firstName: form.firstName.trim(), middleName: form.middleName.trim(), lastName: form.lastName.trim(), phone: form.phone.trim(), role: "administrator", admin: true, memberSince: Date.now(), createdBy: firebaseAuth.currentUser?.uid || null }); setTemporaryPassword(password); setForm({ firstName: "", middleName: "", lastName: "", email: "", phone: "", password: "" }); await loadAdmins(); toast.success("Administrator account created", { description: "Save the temporary password shown below." }); } catch (error) { toast.error(verified ? "Unable to create account" : "Super admin login failed", { description: error.message }); } finally { setBusy(false); } };
+  const submit = async (event) => { event.preventDefault(); setBusy(true); try { if (!verified) { await signInWithEmailAndPassword(firebaseAuth, superAdmin.email.trim(), superAdmin.password); setVerified(true); await loadAdmins(); toast.success("Super admin verified"); return; } const password = form.password || crypto.randomUUID().replace(/-/g, "").slice(0, 12) + "A1!"; const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${firebaseApp.options.apiKey}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: form.email.trim().toLowerCase(), password, returnSecureToken: false }) }); const result = await response.json(); if (!response.ok) throw new Error(result.error?.message || "Unable to create administrator."); const fullName = [form.firstName, form.lastName].map((value) => value.trim()).filter(Boolean).join(" "); await set(dbRef(firebaseDatabase, `users/${result.localId}`), { uid: result.localId, email: form.email.trim().toLowerCase(), fullName, firstName: form.firstName.trim(), lastName: form.lastName.trim(), phone: form.phone.trim(), role: "administrator", admin: true, memberSince: Date.now(), createdBy: firebaseAuth.currentUser?.uid || null }); setTemporaryPassword(password); setForm({ firstName: "", lastName: "", email: "", phone: "", password: "" }); await loadAdmins(); toast.success("Administrator account created", { description: "Save the temporary password shown below." }); } catch (error) { toast.error(verified ? "Unable to create account" : "Super admin login failed", { description: error.message }); } finally { setBusy(false); } };
   if (!verified) return <main className="grid min-h-screen place-items-center bg-white px-4"><form onSubmit={submit} className="w-full max-w-md rounded-2xl border border-[#dfe7e1] p-8 shadow-sm"><Logo small /><h1 className="mt-8 text-2xl font-extrabold text-[#1e293b]">Super Admin Access</h1><p className="mt-2 text-sm text-[#64748b]">Sign in to manage administrator accounts.</p><div className="mt-6 space-y-3">{[["email", "Super admin email", "email"], ["password", "Super admin password", "password"]].map(([key, label, type]) => <label key={key} className="block text-xs font-bold text-[#334155]">{label}<input required type={type} value={superAdmin[key]} onChange={(event) => setSuperAdmin((current) => ({ ...current, [key]: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm" /></label>)}</div><button disabled={busy} className="mt-5 w-full rounded-lg bg-[#087442] px-4 py-3 text-sm font-bold text-white">{busy ? "Signing in..." : "Continue"}</button><button type="button" onClick={onForgotPassword} className="mt-3 w-full text-sm font-bold text-[#087442] hover:underline">Forgot password?</button><button type="button" onClick={onBack} className="mt-3 w-full text-sm font-bold text-[#087442]">Back to login</button></form></main>;
-  return <main className="min-h-screen bg-white px-4 py-8 sm:px-8"><div className="mx-auto max-w-5xl"><div className="flex items-center justify-between border-b border-[#edf0ed] pb-5"><div><Logo small /><h1 className="mt-5 text-2xl font-extrabold text-[#1e293b]">Admin Management</h1><p className="mt-1 text-sm text-[#64748b]">Manage accounts and review access requests.</p></div><button onClick={onBack} className="text-sm font-bold text-[#087442]">Log out</button></div><div className="mt-6 grid gap-6 lg:grid-cols-[1fr_1.4fr]"><form onSubmit={submit} className="rounded-2xl border border-[#dfe7e1] p-5"><h2 className="text-base font-extrabold text-[#1e293b]">Create administrator</h2><div className="mt-4 space-y-3">{[["fullName", "Full name", "text"], ["email", "Email address", "email"], ["phone", "Phone number", "tel"], ["password", "Temporary password (optional)", "password"]].map(([key, label, type]) => <label key={key} className="block text-xs font-bold text-[#334155]">{label}<input required={key !== "phone" && key !== "password"} type={type} value={form[key]} onChange={(event) => setForm((current) => ({ ...current, [key]: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm" /></label>)}</div><button disabled={busy} className="mt-5 w-full rounded-lg bg-[#087442] px-4 py-3 text-sm font-bold text-white">{busy ? "Creating..." : "Create Administrator"}</button></form><div className="space-y-6"><section className="rounded-2xl border border-[#dfe7e1] p-5"><h2 className="text-base font-extrabold text-[#1e293b]">Existing accounts</h2>{admins.length === 0 ? <p className="mt-4 text-sm text-[#64748b]">No accounts found.</p> : admins.map((admin) => <div key={admin.uid} className="flex items-center justify-between border-b border-[#edf0ed] py-3"><div><div className="text-sm font-bold text-[#27352f]">{admin.fullName || "Administrator"}</div><div className="text-xs text-[#64748b]">{admin.email}</div></div><span className="rounded-full bg-[#eef7f0] px-2 py-1 text-[11px] font-bold text-[#087442]">{admin.role}</span></div>)}</section><section className="rounded-2xl border border-[#dfe7e1] p-5"><h2 className="text-base font-extrabold text-[#1e293b]">Access requests</h2>{requests.length === 0 ? <p className="mt-4 text-sm text-[#64748b]">No pending requests.</p> : requests.map((request) => <div key={request.id} className="border-b border-[#edf0ed] py-3 text-sm"><div className="font-bold text-[#27352f]">{request.fullName}</div><div className="text-xs text-[#64748b]">{request.email}</div></div>)}</section></div></div></div></main>;
+  return <main className="min-h-screen bg-white px-4 py-8 sm:px-8"><div className="mx-auto max-w-5xl"><div className="flex items-center justify-between border-b border-[#edf0ed] pb-5"><div><Logo small /><h1 className="mt-5 text-2xl font-extrabold text-[#1e293b]">Admin Management</h1><p className="mt-1 text-sm text-[#64748b]">Manage accounts and review access requests.</p></div><button onClick={() => setLogoutConfirmOpen(true)} className="text-sm font-bold text-[#087442]">Log out</button></div><div className="mt-6 grid gap-6 lg:grid-cols-[1fr_1.4fr]"><form onSubmit={submit} className="rounded-2xl border border-[#dfe7e1] p-5"><h2 className="text-base font-extrabold text-[#1e293b]">Create administrator</h2><div className="mt-4 space-y-3">{[["firstName", "First Name", "text"], ["lastName", "Last Name", "text"], ["email", "Email address", "email"], ["phone", "Phone number", "tel"], ["password", "Temporary password (optional)", "password"]].map(([key, label, type]) => <label key={key} className="block text-xs font-bold text-[#334155]">{label}<input required={key !== "phone" && key !== "password"} type={type} value={form[key]} onChange={(event) => setForm((current) => ({ ...current, [key]: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm" /></label>)}</div><button disabled={busy} className="mt-5 w-full rounded-lg bg-[#087442] px-4 py-3 text-sm font-bold text-white">{busy ? "Creating..." : "Create Administrator"}</button></form><div className="space-y-6"><section className="rounded-2xl border border-[#dfe7e1] p-5"><h2 className="text-base font-extrabold text-[#1e293b]">Existing accounts</h2>{admins.length === 0 ? <p className="mt-4 text-sm text-[#64748b]">No accounts found.</p> : admins.map((admin) => <div key={admin.uid} className="flex items-center justify-between border-b border-[#edf0ed] py-3"><div><div className="text-sm font-bold text-[#27352f]">{admin.fullName || "Administrator"}</div><div className="text-xs text-[#64748b]">{admin.email}</div></div><span className="rounded-full bg-[#eef7f0] px-2 py-1 text-[11px] font-bold text-[#087442]">{admin.role}</span></div>)}</section><section className="rounded-2xl border border-[#dfe7e1] p-5"><h2 className="text-base font-extrabold text-[#1e293b]">Access requests</h2>{requests.length === 0 ? <p className="mt-4 text-sm text-[#64748b]">No pending requests.</p> : requests.map((request) => <div key={request.id} className="border-b border-[#edf0ed] py-3 text-sm"><div className="font-bold text-[#27352f]">{request.fullName}</div><div className="text-xs text-[#64748b]">{request.email}</div></div>)}</section></div></div></div>{logoutConfirmOpen && <div className="fixed inset-0 z-50 grid place-items-center bg-[#143a28]/35 px-4" role="presentation"><div role="dialog" aria-modal="true" aria-labelledby="superadmin-logout-title" className="w-full max-w-sm rounded-xl border border-[#dfe7e1] bg-white p-6 shadow-xl"><h2 id="superadmin-logout-title" className="text-base font-extrabold text-[#1e293b]">Log out?</h2><p className="mt-2 text-sm text-[#64748b]">Are you sure you want to log out?</p><div className="mt-6 flex justify-end gap-2"><button type="button" onClick={() => setLogoutConfirmOpen(false)} className="rounded-lg border border-[#dfe7e1] px-4 py-2 text-xs font-bold text-[#334155]">Cancel</button><button type="button" onClick={onBack} className="rounded-lg bg-[#dc2626] px-4 py-2 text-xs font-bold text-white">Log out</button></div></div></div>}</main>;
 }
 
 function AdminBootstrapV2({ onBack, onForgotPassword }) {
@@ -5355,10 +5365,16 @@ export default function Home() {
     const profileRef = dbRef(firebaseDatabase, `users/${authUser.uid}`);
     const unsubscribe = onValue(profileRef, (snapshot) => {
       const account = snapshot.val() ?? {};
+      const firstName = account.firstName?.trim() || "";
+      const lastName = account.lastName?.trim() || "";
+      const storedName = [firstName, lastName].filter(Boolean).join(" ");
+      const fullName = storedName || account.fullName?.trim() || account.displayName?.trim() || authUser.displayName?.trim() || "BDRRMC Admin";
 
       setProfile((previous) => ({
         ...previous,
-        fullName: account.displayName?.trim() || authUser.displayName?.trim() || "BDRRMC Admin",
+        firstName,
+        lastName,
+        fullName,
         email: authUser.email || account.email || "",
         phone: account.phone || "",
         role: account.role || previous.role,
@@ -5376,6 +5392,8 @@ export default function Home() {
       console.error("Unable to read Firebase profile data:", error);
       setProfile((previous) => ({
         ...previous,
+        firstName: "",
+        lastName: "",
         fullName: authUser.displayName?.trim() || "BDRRMC Admin",
         email: authUser.email || "",
         phone: "",
@@ -5538,12 +5556,34 @@ export default function Home() {
   }, [notifications]);
 
   useEffect(() => {
+    // Notifications are account-specific; never carry alert history into another login.
+    setNotifications([]);
+    setLiveNotificationCount(0);
+    sensorAlertActiveRef.current = false;
+    lastAlertRef.current = null;
+    try {
+      localStorage.removeItem("slopesense-app-notifications");
+      localStorage.removeItem(LAST_SENSOR_ALERT_KEY);
+    } catch {
+      // Ignore storage failures.
+    }
+  }, [authUser?.uid]);
+
+  useEffect(() => {
     const clockInterval = window.setInterval(() => setCurrentDateTime(new Date()), 1000);
     return () => window.clearInterval(clockInterval);
   }, []);
 
   useEffect(() => {
     if (!firebaseDatabase || !authUser) return undefined;
+
+    const selectedDeviceIsPaired = pairedDevices.some((device) => device.deviceId === selectedDeviceId);
+    if (!selectedDeviceId || !selectedDeviceIsPaired) {
+      setLiveSensors({});
+      setLiveNotificationCount(0);
+      sensorAlertActiveRef.current = false;
+      return undefined;
+    }
 
     const sensorRef = dbRef(firebaseDatabase, "sensors");
     const unsubscribe = onValue(sensorRef, (snapshot) => {
@@ -6082,6 +6122,7 @@ export default function Home() {
                   <SafeAnnouncementsPage
                     announcementFormOpen={announcementFormOpen}
                     setAnnouncementFormOpen={setAnnouncementFormOpen}
+                    currentUser={authUser}
                   />
                 )}
                 {page === "profile" && <ReferenceProfilePage profile={profile} setProfile={setProfile} preferences={preferences} setPreferences={setPreferences} currentUser={authUser} />}
