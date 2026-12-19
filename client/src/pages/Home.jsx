@@ -5305,11 +5305,25 @@ export default function Home() {
       setPage("login");
       return undefined;
     }
-    return onAuthStateChanged(firebaseAuth, (user) => {
+    return onAuthStateChanged(firebaseAuth, async (user) => {
       setAuthUser(user);
+      let role = "";
+      if (user && firebaseDatabase) {
+        try {
+          const profileSnapshot = await get(dbRef(firebaseDatabase, `users/${user.uid}`));
+          role = String(profileSnapshot.val()?.role || "").toLowerCase().replace(/[\s_-]/g, "");
+        } catch {
+          role = "";
+        }
+      }
       setAuthReady(true);
       setPage((currentPage) => {
-        if (user) return currentPage === "login" || currentPage === "forgot-password" ? "dashboard" : currentPage;
+        if (user) {
+          if (currentPage === "login" || currentPage === "forgot-password") {
+            return role === "superadmin" ? "create-admin" : "dashboard";
+          }
+          return currentPage;
+        }
         return currentPage === "reset-password" || currentPage === "create-admin" ? currentPage : "login";
       });
     });
