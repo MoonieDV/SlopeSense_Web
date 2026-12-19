@@ -65,7 +65,7 @@ export async function createApp() {
     const decoded = await adminAuth.verifyIdToken(token);
     const profile = (await adminDatabase.ref(`users/${decoded.uid}`).get()).val() ?? {};
     const role = String(profile.role ?? decoded.role ?? decoded.userRole ?? "").toLowerCase();
-    if (profile.admin !== true && decoded.admin !== true && !["admin", "administrator", "bdrrmc"].includes(role)) {
+    if (profile.admin !== true && decoded.admin !== true && !["admin", "administrator", "bdrrmc", "superadmin"].includes(role)) {
       const error = new Error("Administrator access is required.");
       (error as Error & { status?: number }).status = 403;
       throw error;
@@ -98,7 +98,7 @@ export async function createApp() {
   app.post("/api/admins/bootstrap", async (req, res) => {
     try {
       const profiles = (await adminDatabase.ref("users").get()).val() ?? {};
-      const hasAdmin = Object.values(profiles).some((profile: any) => profile?.admin === true || ["admin", "administrator", "bdrrmc"].includes(String(profile?.role || "").toLowerCase()));
+      const hasAdmin = Object.values(profiles).some((profile: any) => profile?.admin === true || ["admin", "administrator", "bdrrmc", "superadmin"].includes(String(profile?.role || "").toLowerCase()));
       if (hasAdmin) return res.status(409).json({ error: "An administrator already exists. Ask an existing administrator to create your account." });
       const email = String(req.body?.email || "").trim().toLowerCase();
       const password = String(req.body?.password || "");
