@@ -5320,7 +5320,8 @@ export default function Home() {
     const profileRef = dbRef(firebaseDatabase, `users/${authUser.uid}`);
     const unsubscribe = onValue(profileRef, (snapshot) => {
       const profile = snapshot.val() || {};
-      setIsAdmin(profile.admin === true || ["admin", "administrator", "bdrrmc", "superadmin"].includes(String(profile.role || "").toLowerCase()));
+      const role = String(profile.role || "").toLowerCase();
+      setIsAdmin(profile.admin === true && role !== "superadmin" || ["admin", "administrator", "bdrrmc"].includes(role));
     }, () => setIsAdmin(false));
     return () => { active = false; unsubscribe(); };
   }, [authUser]);
