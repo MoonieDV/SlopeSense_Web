@@ -77,7 +77,7 @@ export async function createApp() {
     try {
       const creator = await requireAdmin(req);
       const email = String(req.body?.email || "").trim().toLowerCase();
-      const password = String(req.body?.password || "");
+      const password = String(req.body?.password || crypto.randomBytes(9).toString("base64url"));
       const fullName = String(req.body?.fullName || "").trim();
       const phone = String(req.body?.phone || "").trim();
       if (!email || !password || password.length < 6 || !fullName) {
@@ -88,11 +88,20 @@ export async function createApp() {
         uid: user.uid, email, fullName, phone, role: "administrator", admin: true,
         memberSince: Date.now(), createdBy: creator.uid,
       });
-      return res.status(201).json({ uid: user.uid, email });
+      return res.status(201).json({ uid: user.uid, email, temporaryPassword: password });
     } catch (error) {
       const status = (error as { status?: number }).status ?? 500;
       return res.status(status).json({ error: status === 403 ? "Administrator access is required." : (error as { message?: string }).message || "Unable to create administrator." });
     }
+  });
+
+  app.get("/api/admins", async (req, res) => {
+    try {
+      await requireAdmin(req);
+      const profiles = (await adminDatabase.ref("users").get()).val() ?? {};
+      const admins = Object.entries(profiles).filter(([, profile]: any) => profile?.admin === true || ["admin", "administrator", "bdrrmc", "superadmin"].includes(String(profile?.role || "").toLowerCase())).map(([uid, profile]: any) => ({ uid, email: profile.email || "", fullName: profile.fullName || "", phone: profile.phone || "", role: profile.role || "administrator", memberSince: profile.memberSince || null }));
+      return res.json(admins);
+    } catch (error) { return res.status((error as { status?: number }).status ?? 401).json({ error: "Unable to load administrator accounts." }); }
   });
 
   app.post("/api/admins/bootstrap", async (req, res) => {
