@@ -4240,9 +4240,6 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingPreferences, setSavingPreferences] = useState(false);
-  const [adminModalOpen, setAdminModalOpen] = useState(false);
-  const [adminForm, setAdminForm] = useState({ fullName: "", email: "", phone: "", password: "" });
-  const [creatingAdmin, setCreatingAdmin] = useState(false);
   const [passwordForm, setPasswordForm] = useState({
     currentPassword: "",
     newPassword: "",
@@ -4254,28 +4251,6 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
     currentUser?.metadata?.lastSignInTime && [formatAccountDate(currentUser.metadata.lastSignInTime), "Login", "Successful login"],
     profile.updatedAt && [formatAccountDate(profile.updatedAt), "Updated Profile", "Profile information updated"],
   ].filter(Boolean);
-
-  const handleCreateAdmin = async (event) => {
-    event.preventDefault();
-    setCreatingAdmin(true);
-    try {
-      const token = await firebaseAuth.currentUser?.getIdToken();
-      const response = await fetch("/api/admins", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify(adminForm),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "Unable to create administrator.");
-      toast.success("Administrator created", { description: `${adminForm.email} can now sign in.` });
-      setAdminForm({ fullName: "", email: "", phone: "", password: "" });
-      setAdminModalOpen(false);
-    } catch (error) {
-      toast.error("Unable to create administrator", { description: error.message });
-    } finally {
-      setCreatingAdmin(false);
-    }
-  };
 
   useEffect(() => {
     if (!isEditing) return undefined;
@@ -4516,7 +4491,6 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
           >
             {isEditing ? "Cancel" : "Edit Profile"}
           </button>
-          <button type="button" onClick={() => setAdminModalOpen(true)} className="absolute right-0 top-11 rounded-lg bg-[#087442] px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#065e35] transition">Create Admin</button>
           <dl className="grid grid-cols-[130px_1fr] gap-x-4 gap-y-2.5 pr-28 text-xs">
             <dt className="font-medium text-[#64748b]">Account ID</dt>
             <dd className="font-bold text-[#1e293b]">{accountId}</dd>
@@ -4535,18 +4509,6 @@ function ReferenceProfilePage({ profile, setProfile, preferences, setPreferences
           </dl>
         </div>
       </section>
-
-      {adminModalOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-[#143a28]/35 px-4">
-          <form onSubmit={handleCreateAdmin} className="w-full max-w-md rounded-xl border border-[#dfe7e1] bg-white p-6 shadow-xl">
-            <div className="flex items-start justify-between gap-3"><div><h2 className="text-lg font-extrabold text-[#1e293b]">Create Administrator</h2><p className="mt-1 text-xs text-[#64748b]">Only existing administrators can create accounts.</p></div><button type="button" onClick={() => setAdminModalOpen(false)} className="rounded-lg border px-2 py-1 text-xs font-bold">Close</button></div>
-            <div className="mt-5 space-y-3">
-              {[["fullName", "Full name", "text"], ["email", "Email address", "email"], ["phone", "Phone number", "tel"], ["password", "Temporary password", "password"]].map(([key, label, type]) => <label key={key} className="block text-xs font-bold text-[#334155]">{label}<input required={key !== "phone"} type={type} value={adminForm[key]} onChange={(event) => setAdminForm((current) => ({ ...current, [key]: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-[#dce4df] px-3 py-2.5 text-sm font-normal outline-none focus:border-[#087442]" /></label>)}
-            </div>
-            <button disabled={creatingAdmin} className="mt-5 w-full rounded-lg bg-[#087442] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-60">{creatingAdmin ? "Creating..." : "Create Administrator"}</button>
-          </form>
-        </div>
-      )}
 
       {isEditing && (
         <form
