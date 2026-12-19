@@ -5810,7 +5810,7 @@ export default function Home() {
   if (authUser && !isAdmin && page !== "login" && page !== "forgot-password" && page !== "reset-password") return <div className="grid min-h-screen place-items-center bg-[#f6fbf7] p-6 text-center"><div className="max-w-md rounded-2xl bg-white p-8 shadow-sm"><h1 className="text-xl font-extrabold text-[#27352f]">Administrator access required</h1><p className="mt-2 text-sm text-[#64748b]">This web dashboard is restricted to authorized SlopeSense administrators.</p><button className="mt-5 rounded-lg bg-[#087442] px-4 py-2 text-sm font-bold text-white" onClick={() => signOut(firebaseAuth)}>Sign out</button></div></div>;
   if (page === "reset-password") return <ResetPasswordAction onBackToLogin={() => { window.history.replaceState({}, "", "/"); setPage("login"); }} />;
   if (page === "login") return <Login onEnter={() => { localStorage.removeItem("slopesense-explicit-logout"); setPage("dashboard"); }} onForgotPassword={() => setPage("forgot-password")} onSuperAdmin={() => setPage("create-admin")} />;
-  if (page === "create-admin") return <AdminBootstrap onBack={() => setPage("login")} onForgotPassword={() => setPage("forgot-password")} />;
+  if (page === "create-admin") return <AdminBootstrap onBack={async () => { await signOut(firebaseAuth); setPage("login"); }} onForgotPassword={() => setPage("forgot-password")} />;
   if (page === "forgot-password") return <ForgotPassword onBack={() => setPage("login")} />;
   const [title, subtitle] = pageMeta[page];
   const displayedLiveSensors = hasPairedDevice ? liveSensors : {};
